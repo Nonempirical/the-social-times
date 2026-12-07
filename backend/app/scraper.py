@@ -1,0 +1,288 @@
+"""Fetch recent posts for one creator and store them in the shared post cache.
+
+Two back-ends:
+  * instaloader - real *public* Instagram profiles. Anonymous by default; set
+    IG_SESSION_USER / IG_SESSION_FILE to use a throwaway account's session.
+  * demo        - deterministic generated posts, so the whole pipeline can be
+    tested offline (or when Instagram rate-limits you during a study session).
+"""
+import io
+import logging
+import random
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from PIL import Image, ImageDraw, ImageFont
+
+from . import config
+from .db import ex, now_iso, tx
+
+log = logging.getLogger("scraper")
+
+
+class RateLimited(Exception):
+    pass
+
+
+class ProfileUnavailable(Exception):
+    def __init__(self, status: str, msg: str):
+        super().__init__(msg)
+        self.status = status
+
+
+@dataclass
+class FetchedPost:
+    shortcode: str
+    taken_at: datetime
+    caption: str
+    likes: int
+    comments: int
+    typename: str
+    is_video: bool
+    image_bytes: bytes | None
+    accessibility: str
+    url: str
+
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+
+
+def normalise_username(raw: str) -> str:
+    u = raw.strip()
+    m = re.search(r"instagram\.com/([A-Za-z0-9._]+)", u)
+    if m:
+        u = m.group(1)
+    u = u.lstrip("@").strip("/").lower()
+    if not USERNAME_RE.match(u):
+        raise ValueError("That doesn't look like an Instagram username.")
+    return u
+
+
+def _save_image(username: str, shortcode: str, data: bytes | None) -> str | None:
+    if not data:
+        return None
+    try:
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception:
+        return None
+    img.thumbnail((1200, 1200))
+    folder = config.MEDIA_DIR / username
+    folder.mkdir(parents=True, exist_ok=True)
+    rel = f"{username}/{shortcode}.jpg"
+    img.save(config.MEDIA_DIR / rel, "JPEG", quality=85)
+    return rel
+
+
+def store(username: str, full_name: str, posts: list[FetchedPost], source: str) -> list[str]:
+    """Upsert posts; returns the shortcodes that are new."""
+    new = []
+    files = {p.shortcode: _save_image(username, p.shortcode, p.image_bytes) for p in posts}
+    with tx() as c:
+        for p in posts:
+            exists = c.execute("SELECT 1 FROM posts WHERE shortcode=?", (p.shortcode,)).fetchone()
+            if exists:
+                c.execute(
+                    "UPDATE posts SET likes=?, comments=?, caption=?, fetched_at=?,"
+                    " image_file=COALESCE(?, image_file) WHERE shortcode=?",
+                    (p.likes, p.comments, p.caption, now_iso(), files[p.shortcode], p.shortcode),
+                )
+            else:
+                new.append(p.shortcode)
+                c.execute(
+                    "INSERT INTO posts(shortcode, username, taken_at, caption, likes, comments, typename,"
+                    " is_video, image_file, accessibility, url, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (p.shortcode, username, p.taken_at.isoformat(timespec="seconds"), p.caption or "",
+                     p.likes, p.comments, p.typename, int(p.is_video), files[p.shortcode],
+                     p.accessibility or "", p.url, now_iso()),
+                )
+        count = c.execute("SELECT COUNT(*) FROM posts WHERE username=? AND (?='demo' OR shortcode NOT LIKE 'demo\\_%' ESCAPE '\\')",
+                          (username, source)).fetchone()[0]
+        c.execute(
+            "UPDATE creators SET full_name=?, status='ready', error='', last_fetched_at=?, post_count=?, source=?"
+            " WHERE username=?",
+            (full_name, now_iso(), count, source, username),
+        )
+    return new
+
+
+def fetch(username: str) -> tuple[str, list[FetchedPost], str]:
+    if config.SCRAPER_MODE == "demo":
+        name, posts = demo_fetch(username)
+        return name, posts, "demo"
+    name, posts = instaloader_fetch(username)
+    return name, posts, "instagram"
+
+
+# --------------------------------------------------------------------------
+# Instaloader
+# --------------------------------------------------------------------------
+_loader = None
+
+
+def _get_loader():
+    global _loader
+    if _loader is None:
+        import instaloader
+
+        L = instaloader.Instaloader(
+            download_pictures=False, download_videos=False, download_video_thumbnails=False,
+            download_geotags=False, download_comments=False, save_metadata=False,
+            compress_json=False, quiet=True, max_connection_attempts=1, request_timeout=30,
+        )
+        if config.IG_SESSION_USER:
+            try:
+                L.load_session_from_file(config.IG_SESSION_USER, config.IG_SESSION_FILE or None)
+                log.info("Loaded Instagram session for %s", config.IG_SESSION_USER)
+            except Exception as e:  # keep going anonymously
+                log.warning("Could not load Instagram session (%s); continuing anonymously", e)
+        _loader = L
+    return _loader
+
+
+def save_avatar(L, profile) -> None:
+    try:
+        resp = L.context._session.get(profile.profile_pic_url, timeout=30)
+        if resp.ok:
+            _save_image(profile.username, "_avatar", resp.content)
+    except Exception as e:
+        log.warning("profile picture failed for %s: %s", profile.username, e)
+
+
+def has_avatar(username: str) -> bool:
+    return (config.MEDIA_DIR / username / "_avatar.jpg").exists()
+
+
+def fetch_avatar(username: str) -> None:
+    """For creators that were loaded before profile pictures existed (one request)."""
+    import instaloader
+
+    L = _get_loader()
+    save_avatar(L, instaloader.Profile.from_username(L.context, username))
+
+
+def instaloader_fetch(username: str) -> tuple[str, list[FetchedPost]]:
+    import instaloader
+    from instaloader import exceptions as ie
+
+    L = _get_loader()
+    cutoff = datetime.now(timezone.utc) - timedelta(days=config.MAX_POST_AGE_DAYS)
+    try:
+        profile = instaloader.Profile.from_username(L.context, username)
+        if profile.is_private and not profile.followed_by_viewer:
+            raise ProfileUnavailable("private", "This profile is private. Only public profiles can be included.")
+        save_avatar(L, profile)
+        out: list[FetchedPost] = []
+        for i, post in enumerate(profile.get_posts()):
+            taken = post.date_utc.replace(tzinfo=timezone.utc)
+            if taken < cutoff:
+                if i < 6:  # old pinned posts come first and Instagram no longer flags them
+                    continue
+                break
+            img = None
+            try:
+                resp = L.context._session.get(post.url, timeout=30)  # same session/headers as instaloader
+                if resp.ok:
+                    img = resp.content
+            except Exception as e:
+                log.warning("image download failed for %s: %s", post.shortcode, e)
+            out.append(FetchedPost(
+                shortcode=post.shortcode, taken_at=taken, caption=post.caption or "",
+                likes=max(post.likes or 0, 0), comments=max(post.comments or 0, 0),
+                typename=post.typename, is_video=post.is_video, image_bytes=img,
+                accessibility=getattr(post, "accessibility_caption", "") or "",
+                url=f"https://www.instagram.com/p/{post.shortcode}/",
+            ))
+            if len(out) >= config.POSTS_PER_CREATOR:
+                break
+        return profile.full_name or username, out
+    except ProfileUnavailable:
+        raise
+    except ie.ProfileNotExistsException:
+        raise ProfileUnavailable("not_found", "No Instagram profile with this name.")
+    except (ie.LoginRequiredException, ie.TooManyRequestsException) as e:
+        raise RateLimited(str(e))
+    except ie.ConnectionException as e:
+        msg = str(e)
+        if any(s in msg for s in ("429", "401", "Please wait", "rate", "redirected to login")):
+            raise RateLimited(msg)
+        raise
+
+
+# --------------------------------------------------------------------------
+# Demo generator (offline, deterministic per username)
+# --------------------------------------------------------------------------
+DEMO_CAPTIONS = [
+    ("photo", "Sunday pancakes with the whole family 🥞 Grandma's recipe never fails."),
+    ("photo", "First day at my new job! Nervous but so excited. Thank you all for the support ❤️"),
+    ("photo", "We got engaged!!! 💍 Still can't believe it. #engaged"),
+    ("photo", "Two weeks of sun in Crete ☀️ Back home tomorrow. #holiday #greece"),
+    ("photo", "Midsummer by the lake, flower crowns and herring as tradition demands 🌼"),
+    ("photo", "Happy 80th birthday to the best grandpa in the world 🎂"),
+    ("photo", "Graduated! Five years of hard work, finally done 🎓"),
+    ("photo", "Little Elsa was born on Tuesday, 3.4 kg and perfectly healthy 👶"),
+    ("photo", "Our new apartment in Majorna, boxes everywhere 📦 #movingday"),
+    ("photo", "Autumn walk in Slottsskogen, the leaves are unreal today 🍂"),
+    ("photo", "Football practice in the rain. We won 3-1 ⚽"),
+    ("photo", "Made cinnamon buns for kanelbullens dag, way too many of them"),
+    ("photo", "Skiing trip in Åre with the uni crew ⛷️ #vacation"),
+    ("photo", "Coffee and a good book, perfect slow Saturday ☕"),
+    ("photo", "Concert night! Absolutely incredible show 🎶"),
+    ("shared", "When you open the fridge for the 5th time hoping something new appeared 😂 #meme"),
+    ("shared", "Repost: 10 tips for a better morning routine (via @wellnessdaily)"),
+    ("shared", "Monday mood. #relatable #memes"),
+    ("shared", "Sale! 30% off everything this weekend only, link in bio #ad"),
+    ("photo", "Milkshake Monday 🥤 trying every flavour in town"),
+    ("photo", "Another milkshake, salted caramel this time 🥤"),
+    ("photo", "Christmas market in Liseberg, the lights are magical 🎄"),
+]
+PALETTE = [(232, 93, 4), (35, 110, 190), (40, 150, 90), (190, 50, 90), (120, 80, 170), (220, 170, 30), (60, 60, 60)]
+
+
+def _demo_image(seed: int, label: str, kind: str) -> bytes:
+    rnd = random.Random(seed)
+    w, h = 1080, 1080
+    a, b = rnd.sample(PALETTE, 2)
+    img = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / h
+        d.line([(0, y), (w, y)], fill=tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3)))
+    for _ in range(6):
+        x, y, r = rnd.randint(0, w), rnd.randint(0, h), rnd.randint(60, 260)
+        d.ellipse([x - r, y - r, x + r, y + r], outline=(255, 255, 255), width=6)
+    try:
+        font = ImageFont.load_default(size=64)
+    except TypeError:
+        font = ImageFont.load_default()
+    text = ("SHARED" if kind == "shared" else "DEMO PHOTO") + "\n" + label[:28]
+    d.multiline_text((60, h - 220), text, fill=(255, 255, 255), font=font, spacing=12)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=80)
+    return buf.getvalue()
+
+
+def demo_fetch(username: str) -> tuple[str, list[FetchedPost]]:
+    seed = sum(ord(c) * (i + 1) for i, c in enumerate(username))
+    rnd = random.Random(seed)
+    now = datetime.now(timezone.utc)
+    n = rnd.randint(8, 14)
+    base_likes = rnd.choice([30, 80, 200, 1500])
+    posts = []
+    picks = rnd.sample(DEMO_CAPTIONS, n)
+    for i, (kind, caption) in enumerate(picks):
+        age = timedelta(days=rnd.uniform(0, config.MAX_POST_AGE_DAYS - 5), hours=rnd.uniform(0, 23))
+        sc = f"demo_{username}_{i}"
+        likes = int(base_likes * rnd.uniform(0.3, 2.5) * (1.8 if "!" in caption else 1))
+        posts.append(FetchedPost(
+            shortcode=sc, taken_at=now - age, caption=caption, likes=likes,
+            comments=int(likes * rnd.uniform(0.02, 0.15)), typename="GraphImage", is_video=False,
+            image_bytes=_demo_image(seed + i, caption.split(" ")[0] + " " + caption.split(" ")[1], kind),
+            accessibility="", url="",
+        ))
+    full = username.replace("_", " ").replace(".", " ").title()
+    return full, posts
+
+
+def mark(username: str, status: str, error: str = ""):
+    ex("UPDATE creators SET status=?, error=? WHERE username=?", (status, error, username))

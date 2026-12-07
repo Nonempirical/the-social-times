@@ -1,0 +1,30 @@
+.env
+backend/.venv/
+backend/data/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+
+# Docker Compose data folder and OS / session files
+data/
+.DS_Store
+session-*
+
+# Coding agents and AI assistants
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.cursor/
+.cursorrules
+.cursorignore
+.codex/
+.aider*
+.windsurf/
+.windsurfrules
+.gemini/
+GEMINI.md
+.continue/
+.clinerules
+.github/copilot-instructions.md

@@ -1,0 +1,217 @@
+"""Fixed-length A4 print-out: HTML/CSS template rendered to PDF by Playwright.
+
+Layout is slot based so the PDF can never overflow its page limit:
+  page 1  masthead + 1 hero + 4 cards
+  page 2+ 6 cards (2 x 3)
+Posts fill the slots in score order. Captions are trimmed in the browser
+(word by word, with an ellipsis) until they fit their box.
+"""
+import html
+import logging
+from datetime import datetime
+from pathlib import Path
+
+from . import config
+from .db import parse_dt
+
+log = logging.getLogger("pdf")
+
+FIRST_PAGE_SLOTS = 5
+OTHER_PAGE_SLOTS = 6
+
+FONTS = {
+    "Garamond": "'EB Garamond', Garamond, 'Times New Roman', 'Liberation Serif', serif",
+    "Times New Roman": "'Times New Roman', 'Liberation Serif', Times, serif",
+    "Arial": "Arial, 'Liberation Sans', Helvetica, sans-serif",
+    "Roboto": "Roboto, 'Inter', Arial, sans-serif",
+    "Atkinson Hyperlegible": "'Atkinson Hyperlegible', Verdana, 'DejaVu Sans', sans-serif",
+}
+
+CSS = """
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: #fff; color: #111; }
+body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { width: 210mm; height: 297mm; padding: 10mm 11mm 12mm; position: relative; overflow: hidden; page-break-after: always; break-after: page; display: flex; flex-direction: column; gap: 4mm; }
+.page:last-child { page-break-after: auto; break-after: auto; }
+.mast { border-bottom: 2.2pt solid #111; padding-bottom: 2.5mm; text-align: center; flex: none; }
+.mast .kicker { font-size: 0.78em; letter-spacing: .18em; text-transform: uppercase; display: flex; justify-content: space-between; border-bottom: .6pt solid #111; padding-bottom: 1.5mm; margin-bottom: 2mm; }
+.mast h1 { font-size: 34pt; line-height: 1; font-weight: 700; letter-spacing: .01em; }
+.mast .sub { font-style: italic; margin-top: 1.5mm; font-size: .95em; }
+.runhead { flex: none; display: flex; justify-content: space-between; font-size: .78em; letter-spacing: .14em; text-transform: uppercase; border-bottom: 1pt solid #111; padding-bottom: 1.5mm; }
+.foot { position: absolute; left: 11mm; right: 11mm; bottom: 5mm; display: flex; justify-content: space-between; font-size: 7.5pt; color: #555; border-top: .5pt solid #999; padding-top: 1mm; }
+.hero { flex: none; height: 100mm; display: grid; grid-template-columns: 58% 1fr; grid-template-rows: minmax(0, 1fr); gap: 5mm; border-bottom: .8pt solid #111; padding-bottom: 4mm; }
+.hero.noimg { grid-template-columns: 1fr; }
+.hero img { width: 100%; height: 100%; min-height: 0; object-fit: cover; display: block; }
+.hero .txt { display: flex; flex-direction: column; min-height: 0; }
+.hero .label { font-size: .75em; text-transform: uppercase; letter-spacing: .15em; margin-bottom: 1.5mm; }
+.hero h2 { font-size: 1.55em; line-height: 1.15; margin-bottom: 2mm; }
+.hero .cap { font-size: 1.08em; }
+.grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4mm 6mm; }
+.grid.r2 { grid-template-rows: 1fr 1fr; }
+.grid.r3 { grid-template-rows: 1fr 1fr 1fr; }
+.card { min-height: 0; display: flex; flex-direction: column; border-top: .8pt solid #111; padding-top: 2mm; }
+.card .imgbox { flex: none; height: 58%; margin-bottom: 2mm; }
+.r2 .card .imgbox { height: 52%; }
+.card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.who { font-weight: 700; font-size: .95em; }
+.card img.ava, .hero img.ava { display: inline-block; width: 1.5em; height: 1.5em; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: .4em; }
+.meta { font-size: .78em; color: #444; margin-bottom: 1mm; }
+.cap { flex: 1; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.card.noimg .cap { font-size: 1.12em; font-style: italic; }
+.empty { border: .8pt dashed #999; display: flex; align-items: center; justify-content: center; color: #777; font-style: italic; text-align: center; padding: 6mm; }
+.tag { display: inline-block; border: .6pt solid #111; border-radius: 1.5mm; padding: 0 1.4mm; font-size: .72em; margin-left: 1.5mm; vertical-align: 1pt; }
+"""
+
+FIT_JS = """
+() => {
+  for (const el of document.querySelectorAll('.cap')) {
+    if (el.scrollHeight <= el.clientHeight + 1) continue;
+    let words = el.textContent.split(/\\s+/);
+    let lo = 0, hi = words.length;
+    while (lo < hi) {                      // binary search the longest prefix that fits
+      const mid = Math.ceil((lo + hi) / 2);
+      el.textContent = words.slice(0, mid).join(' ') + ' …';
+      if (el.scrollHeight <= el.clientHeight + 1) lo = mid; else hi = mid - 1;
+    }
+    el.textContent = lo > 0 ? words.slice(0, lo).join(' ') + ' …' : '';
+  }
+}
+"""
+
+
+# Tells the editor where each post sits on the page, in the order of the selected posts.
+SPOTS_JS = """() => parent.postMessage({posts: [...document.querySelectorAll('.hero, .card')].map(e => {
+  const r = e.getBoundingClientRect(); return {x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height} })}, '*')"""
+
+# Fixed labels of the print-out; captions are printed as posted.
+LABELS = {
+    "en": {"issue": "Issue No.", "no": "No.", "for": "For", "sub": "your people, on paper", "top": "Top story",
+           "life": "Life event", "holiday": "Holiday",
+           "empty": "Nothing new from your creators in this period. Add more creators or widen the issue interval.",
+           "months": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"},
+    "sv": {"issue": "Nummer", "no": "Nr", "for": "Till", "sub": "dina människor, på papper", "top": "Toppnyhet",
+           "life": "Livshändelse", "holiday": "Semester",
+           "empty": "Inget nytt från dina konton under perioden. Lägg till fler konton eller välj ett längre intervall.",
+           "months": "jan feb mars apr maj juni juli aug sep okt nov dec"},
+    "de": {"issue": "Ausgabe Nr.", "no": "Nr.", "for": "Für", "sub": "deine Menschen, auf Papier", "top": "Titelgeschichte",
+           "life": "Lebensereignis", "holiday": "Urlaub",
+           "empty": "Nichts Neues von deinen Konten in diesem Zeitraum. Füge mehr Konten hinzu oder wähle ein längeres Intervall.",
+           "months": "Jan. Feb. März Apr. Mai Juni Juli Aug. Sep. Okt. Nov. Dez."},
+}
+
+
+def _date(s: str, lang: str) -> str:
+    d = parse_dt(s)
+    return f"{d.day}{'.' if lang == 'de' else ''} {LABELS[lang]['months'].split()[d.month - 1]} {d.year}"
+
+
+def _img(p: dict) -> str | None:
+    if not p.get("image_file"):
+        return None
+    f = config.MEDIA_DIR / p["image_file"]
+    return f.as_uri() if f.exists() else None
+
+
+def _caption(p: dict) -> str:
+    return html.escape((p.get("caption") or "").strip() or p.get("description") or "")
+
+
+def _tags(p: dict, lang: str) -> str:
+    t = []
+    if "life_events" in p["topics"]:
+        t.append(LABELS[lang]["life"])
+    elif "holiday_updates" in p["topics"]:
+        t.append(LABELS[lang]["holiday"])
+    return "".join(f'<span class="tag">{x}</span>' for x in t)
+
+
+def _ava(p: dict) -> str:
+    f = config.MEDIA_DIR / p["username"] / "_avatar.jpg"
+    return f'<img class="ava" src="{f.as_uri()}">' if f.exists() else ""
+
+
+def _card(p: dict | None, lang: str) -> str:
+    if p is None:
+        return '<div class="card"></div>'
+    img = _img(p)
+    imgtag = f'<div class="imgbox"><img src="{img}"></div>' if img else ""
+    return (f'<div class="card{"" if img else " noimg"}">{imgtag}'
+            f'<div class="who">{_ava(p)}{html.escape(p["full_name"])}{_tags(p, lang)}</div>'
+            f'<div class="meta">@{html.escape(p["username"])} · {_date(p["taken_at"], lang)}</div>'
+            f'<div class="cap">{_caption(p)}</div></div>')
+
+
+def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_start: str, window_end: str) -> str:
+    font = FONTS.get(user.get("font") or "Garamond", FONTS["Garamond"])
+    fs = 10.0 * max(70, min(int(user.get("text_size") or 100), 180)) / 100
+    title = html.escape(mag["title"])
+    who = html.escape(user.get("name") or user["code"])
+    lang = user.get("lang") if user.get("lang") in LABELS else "en"
+    L = LABELS[lang]
+    ws, we = _date(window_start, lang), _date(window_end, lang)
+    n_pages = max(1, int(mag["page_limit"]))
+    pages = []
+
+    hero = posts[0] if posts else None
+    rest = posts[1:]
+    if hero:
+        img = _img(hero)
+        hero_html = (f'<div class="hero{"" if img else " noimg"}">'
+                     + (f'<img src="{img}">' if img else "")
+                     + f'<div class="txt"><div class="label">{L["top"]}{_tags(hero, lang)}</div>'
+                       f'<h2>{_ava(hero)}{html.escape(hero["full_name"])}</h2>'
+                       f'<div class="meta">@{html.escape(hero["username"])} · {_date(hero["taken_at"], lang)}</div>'
+                       f'<div class="cap">{_caption(hero)}</div></div></div>')
+    else:
+        hero_html = f'<div class="hero noimg"><div class="empty">{L["empty"]}</div></div>'
+    first = rest[:FIRST_PAGE_SLOTS - 1]
+    first += [None] * (FIRST_PAGE_SLOTS - 1 - len(first))
+    pages.append(
+        f'<section class="page"><header class="mast"><div class="kicker"><span>{L["issue"]} {issue_no}</span>'
+        f'<span>{ws} – {we}</span><span>{L["for"]} {who}</span></div><h1>{title}</h1>'
+        f'<div class="sub">The Social Times · {L["sub"]}</div></header>{hero_html}'
+        f'<div class="grid r2">{"".join(_card(p, lang) for p in first)}</div>'
+        f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>1 / {n_pages}</span></div></section>')
+    rest = rest[FIRST_PAGE_SLOTS - 1:]
+    for i in range(1, n_pages):
+        chunk = rest[(i - 1) * OTHER_PAGE_SLOTS:i * OTHER_PAGE_SLOTS]
+        chunk += [None] * (OTHER_PAGE_SLOTS - len(chunk))
+        pages.append(
+            f'<section class="page"><div class="runhead"><span>{title}</span><span>{ws} – {we}</span></div>'
+            f'<div class="grid r3">{"".join(_card(p, lang) for p in chunk)}</div>'
+            f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>{i + 1} / {n_pages}</span></div></section>')
+    return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>{title}</title>'
+            f'<style>:root{{--font:{font};--fs:{fs:.2f}pt}}{CSS}</style></head><body>{"".join(pages)}</body></html>')
+
+
+def preview_html(*args) -> str:
+    """Same page for the browser: images over HTTP, captions fitted on load."""
+    return for_browser(build_html(*args))
+
+
+def for_browser(text: str) -> str:
+    h = text.replace(config.MEDIA_DIR.as_uri(), "/media")
+    return h.replace("</body>", f"<script>addEventListener('load', {FIT_JS.strip()}); addEventListener('load', {SPOTS_JS})</script></body>")
+
+
+def render(html_text: str, out_dir: Path, stem: str) -> tuple[Path, Path]:
+    from playwright.sync_api import sync_playwright
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    html_path = out_dir / f"{stem}.html"
+    pdf_path = out_dir / f"{stem}.pdf"
+    thumb_path = out_dir / f"{stem}.png"
+    html_path.write_text(html_text, encoding="utf-8")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=config.CHROMIUM_EXECUTABLE, args=["--no-sandbox"])
+        try:
+            page = browser.new_page(viewport={"width": 794, "height": 1123})
+            page.emulate_media(media="print")
+            page.goto(html_path.as_uri(), wait_until="load", timeout=60000)
+            page.evaluate(FIT_JS)
+            page.pdf(path=str(pdf_path), format="A4", print_background=True, prefer_css_page_size=True)
+            page.locator(".page").first.screenshot(path=str(thumb_path), scale="css")
+        finally:
+            browser.close()
+    return pdf_path, thumb_path

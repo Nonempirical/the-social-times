@@ -1,0 +1,345 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { api, fmtDate } from '../api.js'
+import Avatar from '../components/Avatar.jsx'
+import Back from '../components/Back.jsx'
+import PagePreview from '../components/PagePreview.jsx'
+import SaveBar from '../components/SaveBar.jsx'
+import { IssueViewer } from '../components/Viewer.jsx'
+import Select from '../components/Select.jsx'
+import { CONTENT, IMPORTANCE } from '../filters.js'
+import { t, tServer } from '../i18n.js'
+
+const WEIGHTS = [
+  ['creator_rank', 'Who posted it (your ranks)'],
+  ['relevance', 'Matches your description'],
+  ['importance', 'Importance filters'],
+  ['engagement', 'Likes & comments'],
+  ['recency', 'How recent'],
+]
+const RANK_LABELS = { 1: 'rarely', 2: 'sometimes', 3: 'normal', 4: 'often', 5: 'always' }
+const STATUS = {
+  queued: 'waiting to fetch…',
+  fetching: 'fetching posts…',
+  ready: 'ready',
+  error: 'error',
+  private: 'private profile',
+  not_found: 'not found',
+}
+
+export default function MagazineEdit() {
+  const { id } = useParams()
+  const nav = useNavigate()
+  const [mag, setMag] = useState(null)
+  const [form, setForm] = useState(null) // editable copy of title/interval/page_limit/prefs
+  const saved = useRef(null)
+  const [newSub, setNewSub] = useState('')
+  const [newGroup, setNewGroup] = useState(null) // text while the "new group" field is open
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+  const [openSub, setOpenSub] = useState(null)
+  const [printing, setPrinting] = useState(false)
+  const [lastIssue, setLastIssue] = useState(null)
+  const [reading, setReading] = useState(false)
+  const [previewKey, setPreviewKey] = useState(0)
+
+  const load = useCallback(async (resetForm = false) => {
+    const m = await api(`/magazines/${id}`)
+    setMag(m)
+    if (resetForm || !saved.current) {
+      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, prefs: m.prefs }
+      saved.current = JSON.stringify(f)
+      setForm(f)
+    }
+    return m
+  }, [id])
+
+  useEffect(() => {
+    saved.current = null
+    load(true).catch((e) => setErr(e.message))
+  }, [load])
+
+  // poll while creators are being fetched
+  useEffect(() => {
+    if (!mag) return
+    const busy = mag.loading.length > 0 || mag.scoring > 0 || mag.subscriptions.some((s) => ['queued', 'fetching'].includes(s.status))
+    if (!busy) return
+    const t = setTimeout(async () => {
+      const m = await load()
+      if (m.scoring !== mag.scoring || JSON.stringify(m.subscriptions) !== JSON.stringify(mag.subscriptions)) setPreviewKey((k) => k + 1)
+    }, 4000)
+    return () => clearTimeout(t)
+  }, [mag, load])
+
+  if (!form) return <div className="page">{err || t('Loading…')}</div>
+
+  const dirty = JSON.stringify(form) !== saved.current
+  const setPrefs = (patch) => setForm({ ...form, prefs: { ...form.prefs, ...patch } })
+  const flash = (t) => {
+    setMsg(t)
+    setTimeout(() => setMsg(''), 2500)
+  }
+
+  const save = async () => {
+    setErr('')
+    try {
+      const m = await api(`/magazines/${id}`, { method: 'PUT', body: form })
+      setMag(m)
+      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, prefs: m.prefs }
+      saved.current = JSON.stringify(f)
+      setForm(f)
+      setPreviewKey((k) => k + 1)
+      flash('Saved.')
+    } catch (e) {
+      setErr(e.message)
+    }
+  }
+  const undo = () => setForm(JSON.parse(saved.current))
+
+  const addSub = async (e) => {
+    e.preventDefault()
+    if (!newSub.trim()) return
+    setErr('')
+    try {
+      setMag(await api(`/magazines/${id}/subscriptions`, { method: 'POST', body: { username: newSub } }))
+      setNewSub('')
+    } catch (e) {
+      setErr(e.message)
+    }
+  }
+  const updateSub = async (sub, body) => {
+    setMag(await api(`/subscriptions/${sub.id}`, { method: 'PUT', body }))
+    setPreviewKey((k) => k + 1)
+  }
+  const removeSub = async (sub) => {
+    if (!window.confirm(t('Remove @{u} from this magazine?', { u: sub.username }))) return
+    setMag(await api(`/subscriptions/${sub.id}`, { method: 'DELETE' }))
+    setPreviewKey((k) => k + 1)
+  }
+  const addGroup = async (e) => {
+    e.preventDefault()
+    if (!newGroup.trim()) return
+    setMag(await api(`/magazines/${id}/groups`, { method: 'POST', body: { name: newGroup.trim() } }))
+    setNewGroup(null)
+  }
+  const renameGroup = async (g, name) => {
+    if (name.trim() && name.trim() !== g.name) setMag(await api(`/groups/${g.id}`, { method: 'PUT', body: { name: name.trim() } }))
+  }
+  const removeGroup = async (g) => {
+    if (window.confirm(t('Delete the group “{name}”? Its creators stay in your magazine.', { name: g.name })))
+      setMag(await api(`/groups/${g.id}`, { method: 'DELETE' }))
+  }
+  const refreshSub = async (sub) => {
+    await api(`/subscriptions/${sub.id}/refresh`, { method: 'POST' })
+    load()
+  }
+
+  const loading = mag.loading
+  const printNow = async () => {
+    if (dirty) await save()
+    setPrinting(true)
+    setErr('')
+    try {
+      setLastIssue(await api(`/magazines/${id}/issues`, { method: 'POST' }))
+      load()
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setPrinting(false)
+    }
+  }
+
+  const removeMag = async () => {
+    if (!window.confirm(t('Delete “{title}” and all its issues?', { title: mag.title }))) return
+    await api(`/magazines/${id}`, { method: 'DELETE' })
+    nav('/magazines')
+  }
+
+  const p = form.prefs
+  const leave = (e) => {
+    if (dirty && !window.confirm(t('Leave without saving your changes?'))) e.preventDefault()
+  }
+  const toggles = (items, values, onChange) => (
+    <div className="checks">
+      {items.map(([k, label]) => (
+        <label key={k} className="check">
+          <input type="checkbox" checked={!!values[k]} onChange={(e) => onChange({ ...values, [k]: e.target.checked })} />
+          {t(label)}
+        </label>
+      ))}
+    </div>
+  )
+
+  const creator = (s) => (
+    <li key={s.id} className="sub" draggable={mag.groups.length > 0}
+      onDragStart={(e) => e.dataTransfer.setData('text/plain', s.id)}>
+      <div className="sub-row">
+        <div className="sub-who">
+          <Avatar key={s.status} username={s.username} />
+          <div>
+            <div className="strong">{s.full_name || s.username}</div>
+            <div className="small muted">@{s.username}{s.status === 'ready' && ` · ${t('{n} posts', { n: s.post_count })}`}</div>
+          </div>
+        </div>
+        {s.status !== 'ready' && <span className={`chip ${s.status}`}>{t(STATUS[s.status] || s.status)}</span>}
+        <Select className="rank" aria-label={t('How often to show @{u}', { u: s.username })} value={s.rank}
+          onChange={(v) => updateSub(s, { rank: v })} options={[5, 4, 3, 2, 1].map((r) => [r, `${r} – ${t(RANK_LABELS[r])}`])} />
+        <button className="btn icon" aria-expanded={openSub === s.id} aria-label={t('Options for @{u}', { u: s.username })} title={t('Options')}
+          onClick={() => setOpenSub(openSub === s.id ? null : s.id)}>⋯</button>
+      </div>
+      {s.error && s.status !== 'ready' && <p className="hint">{tServer(s.error)}</p>}
+      {openSub === s.id && (
+        <div className="sub-options">
+          {mag.groups.length > 0 && (
+            <div className="field">
+              <label htmlFor={`g-${s.id}`}>{t('Group')}</label>
+              <Select id={`g-${s.id}`} value={s.group_id || 0} onChange={(v) => updateSub(s, { group_id: v })}
+                options={[[0, t('No group')], ...mag.groups.map((g) => [g.id, g.name])]} />
+            </div>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={!!s.content_types}
+              onChange={(e) => updateSub(s, e.target.checked ? { content_types: { ...p.content_types } } : { clear_content_types: true })} />
+            {t('Use different content types for this creator')}
+          </label>
+          {s.content_types && toggles(CONTENT, { ...p.content_types, ...s.content_types }, (v) => updateSub(s, { content_types: v }))}
+          <div className="actions">
+            <button className="btn" onClick={() => refreshSub(s)}>{t('Load new posts')}</button>
+            <button className="btn danger" onClick={() => removeSub(s)}>{t('Remove')}</button>
+          </div>
+        </div>
+      )}
+    </li>
+  )
+
+  return (
+    <div className="page">
+      <Back to="/magazines" onClick={leave} />
+      <div className="page-head">
+        <h1>{mag.title}</h1>
+        <a className="btn only-small" href="#print">{t('Preview & print ↓')}</a>
+      </div>
+      {err && <p className="error" role="alert">{err}</p>}
+
+      <div className="split">
+        <div className="col">
+          <section className="card">
+            <h2>{t('Magazine')}</h2>
+            <div className="field">
+              <label htmlFor="m-title">{t('Title')}</label>
+              <input id="m-title" value={form.title} maxLength={60} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="m-int">{t('Issued')}</label>
+                <Select id="m-int" value={form.interval} onChange={(v) => setForm({ ...form, interval: v })}
+                  options={[['day', t('Daily')], ['week', t('Weekly')], ['month', t('Monthly')]]} />
+              </div>
+              <div className="field">
+                <label htmlFor="m-pages">{t('Length')}</label>
+                <Select id="m-pages" value={form.page_limit} onChange={(v) => setForm({ ...form, page_limit: v })}
+                  options={[1, 2, 3, 4, 5, 6].map((n) => [n, t(n === 1 ? '1 page (up to {p} posts)' : '{n} pages (up to {p} posts)', { n, p: n * 6 - 1 })])} />
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="row-between">
+              <h2>{t('Instagram creators')}</h2>
+              {newGroup === null && <button className="btn" onClick={() => setNewGroup('')}>{t('+ Add new group')}</button>}
+            </div>
+            {newGroup !== null && (
+              <form className="inline-form" onSubmit={addGroup}>
+                <label htmlFor="new-group" className="sr-only">{t('Group name')}</label>
+                <input id="new-group" autoFocus maxLength={40} value={newGroup} placeholder={t('Group name, e.g. Family')}
+                  onChange={(e) => setNewGroup(e.target.value)} />
+                <button className="btn primary">{t('Add')}</button>
+                <button type="button" className="btn" onClick={() => setNewGroup(null)}>{t('Cancel')}</button>
+              </form>
+            )}
+            <form className="field" onSubmit={addSub}>
+              <label htmlFor="new-sub">{t('Add a creator (public profiles only)')}</label>
+              <div className="inline-form">
+                <input id="new-sub" value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder={t('@username or profile link')}
+                  autoCapitalize="none" autoCorrect="off" />
+                <button className="btn primary">{t('Add')}</button>
+              </div>
+            </form>
+            {[...mag.groups, { id: 0, name: t('No group') }].map((g) => {
+              const subs = mag.subscriptions.filter((s) => (s.group_id || 0) === g.id)
+              return (
+                <div key={g.id} className={mag.groups.length ? 'group' : ''} onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    const s = mag.subscriptions.find((x) => String(x.id) === e.dataTransfer.getData('text/plain'))
+                    if (s && (s.group_id || 0) !== g.id) updateSub(s, { group_id: g.id })
+                  }}>
+                  {g.id > 0 && (
+                    <div className="group-head">
+                      <input defaultValue={g.name} maxLength={40} aria-label={t('Group name')} onBlur={(e) => renameGroup(g, e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} />
+                      <button className="btn icon" aria-label={`${t('Delete group')} ${g.name}`} title={t('Delete group')} onClick={() => removeGroup(g)}>✕</button>
+                    </div>
+                  )}
+                  {g.id === 0 && mag.groups.length > 0 && <h3>{t('No group')}</h3>}
+                  {mag.groups.length > 0 && !subs.length && <p className="hint">{t('Drag creators here, or choose this group under ⋯.')}</p>}
+                  <ul className="subs">{subs.map(creator)}</ul>
+                </div>
+              )
+            })}
+          </section>
+
+          <section className="card">
+            <h2>{t('What to print')}</h2>
+            <fieldset>
+              <legend>{t('Type of content')}</legend>
+              {toggles(CONTENT, p.content_types, (v) => setPrefs({ content_types: v }))}
+            </fieldset>
+            <fieldset>
+              <legend>{t('Most important to me')}</legend>
+              {toggles(IMPORTANCE, p.importance, (v) => setPrefs({ importance: v }))}
+            </fieldset>
+            <div className="field">
+              <label htmlFor="m-prompt">{t('In your own words')}</label>
+              <p className="hint">{t("Describe what you want to see, and what you don't.")}</p>
+              <textarea id="m-prompt" rows={4} value={p.prompt} onChange={(e) => setPrefs({ prompt: e.target.value })}
+                placeholder={t('Example: Show me family news like birthdays, new babies and trips. Leave out ads, memes and food photos.')} />
+            </div>
+            <details>
+              <summary>{t('Advanced: what matters most')}</summary>
+              {WEIGHTS.map(([k, label]) => (
+                <div key={k} className="weight">
+                  <label htmlFor={`w-${k}`}>{t(label)}</label>
+                  <input id={`w-${k}`} type="range" min="0" max="2" step="0.1" value={p.weights[k]}
+                    onChange={(e) => setPrefs({ weights: { ...p.weights, [k]: +e.target.value } })} />
+                  <span>{(+p.weights[k]).toFixed(1)}</span>
+                </div>
+              ))}
+              <p className="hint">{t('0 = ignore, 2 = very important.')}</p>
+            </details>
+          </section>
+        </div>
+
+        <aside className="side" id="print">
+          <button className="btn accent wide" onClick={printNow} disabled={printing || !mag.subscriptions.length || loading.length > 0 || mag.scoring > 0}>
+            {printing ? t('Printing…') : t('Print an issue now')}
+          </button>
+          {loading.length > 0 && (
+            <p className="hint">{t('Still loading posts from {x}. You can print once everyone has loaded.', { x: loading.map((u) => '@' + u).join(', ') })}</p>
+          )}
+          {!loading.length && mag.scoring > 0 && (
+            <p className="hint" role="status">{t('The AI is reading your posts ({n} left). You can print when it is done.', { n: mag.scoring })}</p>
+          )}
+          {lastIssue && (
+            <p className="ok" role="status">{t('No. {n} is ready.', { n: lastIssue.number })} <button className="link" onClick={() => setReading(true)}>{t('Read magazine')}</button></p>
+          )}
+          <p className="hint">{t('Next automatic issue: {d}', { d: fmtDate(mag.next_issue_at) })}</p>
+          <PagePreview magId={id} settings={form} refreshKey={previewKey} explain />
+        </aside>
+      </div>
+      <button className="btn danger delete" onClick={removeMag}>{t('Delete this magazine')}</button>
+      {reading && <IssueViewer issue={lastIssue} onClose={() => setReading(false)} />}
+      <SaveBar dirty={dirty} msg={msg} onUndo={undo} onSave={save} />
+    </div>
+  )
+}

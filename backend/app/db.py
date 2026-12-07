@@ -1,0 +1,170 @@
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from .config import DB_PATH
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    name TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    text_size INTEGER DEFAULT 100,
+    font TEXT DEFAULT 'Garamond',
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS magazines (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    interval TEXT DEFAULT 'week',
+    page_limit INTEGER DEFAULT 2,
+    prefs TEXT DEFAULT '{}',
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id INTEGER PRIMARY KEY,
+    magazine_id INTEGER NOT NULL REFERENCES magazines(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    rank INTEGER DEFAULT 3,
+    content_types TEXT,
+    created_at TEXT,
+    UNIQUE(magazine_id, username)
+);
+CREATE TABLE IF NOT EXISTS groups (
+    id INTEGER PRIMARY KEY,
+    magazine_id INTEGER NOT NULL REFERENCES magazines(id) ON DELETE CASCADE,
+    name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS creators (
+    username TEXT PRIMARY KEY,
+    full_name TEXT DEFAULT '',
+    status TEXT DEFAULT 'queued',
+    error TEXT DEFAULT '',
+    last_fetched_at TEXT,
+    post_count INTEGER DEFAULT 0,
+    source TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS posts (
+    shortcode TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    taken_at TEXT NOT NULL,
+    caption TEXT DEFAULT '',
+    likes INTEGER DEFAULT 0,
+    comments INTEGER DEFAULT 0,
+    typename TEXT DEFAULT '',
+    is_video INTEGER DEFAULT 0,
+    image_file TEXT,
+    accessibility TEXT DEFAULT '',
+    url TEXT DEFAULT '',
+    fetched_at TEXT
+);
+CREATE INDEX IF NOT EXISTS posts_user ON posts(username, taken_at);
+CREATE TABLE IF NOT EXISTS post_labels (
+    shortcode TEXT PRIMARY KEY,
+    kind TEXT,
+    life_event REAL DEFAULT 0,
+    holiday REAL DEFAULT 0,
+    description TEXT DEFAULT '',
+    source TEXT,
+    labelled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS relevance (
+    shortcode TEXT NOT NULL,
+    prompt_hash TEXT NOT NULL,
+    score REAL,
+    reason TEXT DEFAULT '',
+    source TEXT,
+    PRIMARY KEY(shortcode, prompt_hash)
+);
+CREATE TABLE IF NOT EXISTS issues (
+    id INTEGER PRIMARY KEY,
+    magazine_id INTEGER NOT NULL REFERENCES magazines(id) ON DELETE CASCADE,
+    number INTEGER,
+    created_at TEXT,
+    window_start TEXT,
+    window_end TEXT,
+    pdf_file TEXT,
+    thumb_file TEXT,
+    n_posts INTEGER,
+    trigger TEXT,
+    details TEXT
+);
+"""
+
+_local = threading.local()
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_dt(s: str) -> datetime:
+    dt = datetime.fromisoformat(s)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def conn() -> sqlite3.Connection:
+    c = getattr(_local, "conn", None)
+    if c is None:
+        c = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA foreign_keys=ON")
+        _local.conn = c
+    return c
+
+
+@contextmanager
+def tx():
+    c = conn()
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        yield c
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
+
+
+def init_db():
+    c = conn()
+    c.executescript(SCHEMA)
+    if "lang" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
+        c.execute("ALTER TABLE users ADD COLUMN lang TEXT DEFAULT ''")
+    if "topics" not in [r["name"] for r in c.execute("PRAGMA table_info(post_labels)")]:
+        c.execute("ALTER TABLE post_labels ADD COLUMN topics TEXT")  # NULL = labelled before topics existed
+        c.execute("ALTER TABLE post_labels ADD COLUMN sponsored INTEGER DEFAULT 0")
+    if "group_id" not in [r["name"] for r in c.execute("PRAGMA table_info(subscriptions)")]:
+        c.execute("ALTER TABLE subscriptions ADD COLUMN group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 1:
+        # one-off: profiles cut short by the old pinned-post bug are loaded again
+        c.execute("UPDATE creators SET status='queued', last_fetched_at=NULL WHERE source='instagram' AND post_count<6")
+        c.execute("PRAGMA user_version=1")
+
+
+def q(sql: str, params=()) -> list[dict]:
+    return [dict(r) for r in conn().execute(sql, params).fetchall()]
+
+
+def q1(sql: str, params=()) -> dict | None:
+    r = conn().execute(sql, params).fetchone()
+    return dict(r) if r else None
+
+
+def ex(sql: str, params=()) -> int:
+    cur = conn().execute(sql, params)
+    return cur.lastrowid
+
+
+def jload(s, default):
+    if not s:
+        return default
+    try:
+        return json.loads(s)
+    except (TypeError, ValueError):
+        return default
