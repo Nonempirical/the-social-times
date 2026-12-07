@@ -15,7 +15,7 @@ React (Vite) ──/api──▶ FastAPI ──▶ SQLite (users, magazines, pos
 
 ## Run it locally (one command)
 
-Requirements: Python 3.10+, Node.js 18+, macOS or Linux (Windows: use Docker or WSL).
+Requirements: Python 3.10+, Node.js 18+.
 
 ```bash
 ./start.sh
@@ -31,6 +31,13 @@ Chromium) and builds the frontend. Later runs start in a few seconds.
   or an Anthropic key in `ANTHROPIC_API_KEY`.
   Without a key the app falls back to keyword matching and tells the participant so.
 * `./start.sh --dev` runs the backend with auto-reload and the Vite dev server on http://localhost:5173.
+
+**Windows**: three options.
+
+* PowerShell: `.\start.ps1` (or `.\start.ps1 -Dev`). If Windows refuses to run scripts, run
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+* Docker Desktop: `docker compose up -d --build` (see below).
+* WSL (Ubuntu): `./start.sh`, exactly as on macOS/Linux.
 
 ## Move it to the server
 

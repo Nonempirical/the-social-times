@@ -65,7 +65,7 @@ def generate_issue(mag_id: int, trigger: str = "manual") -> dict:
         "INSERT INTO issues(magazine_id, number, created_at, window_start, window_end, pdf_file, thumb_file,"
         " n_posts, trigger, details) VALUES (?,?,?,?,?,?,?,?,?,?)",
         (mag_id, number, now_iso(), result["window_start"], result["window_end"],
-         str(pdf_path.relative_to(config.ISSUE_DIR)), str(thumb_path.relative_to(config.ISSUE_DIR)),
+         pdf_path.relative_to(config.ISSUE_DIR).as_posix(), thumb_path.relative_to(config.ISSUE_DIR).as_posix(),
          len(selected), trigger, json.dumps(details)),
     )
     return issue_public(q1("SELECT * FROM issues WHERE id=?", (issue_id,)), mag)
