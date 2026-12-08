@@ -8,10 +8,11 @@ Posts fill the slots in score order. Captions are trimmed in the browser
 """
 import html
 import logging
-from datetime import datetime
+import re
 from pathlib import Path
+from urllib.parse import unquote
 
-from . import config
+from . import config, links
 from .db import parse_dt
 
 log = logging.getLogger("pdf")
@@ -191,7 +192,8 @@ def preview_html(*args) -> str:
 
 
 def for_browser(text: str) -> str:
-    h = text.replace(config.MEDIA_DIR.as_uri(), "/media")
+    # local image files become signed /media links (pictures are only shown to logged-in participants)
+    h = re.sub(re.escape(config.MEDIA_DIR.as_uri()) + r"/([^\"'<>\s]+)", lambda m: links.media_url(unquote(m.group(1))), text)
     return h.replace("</body>", f"<script>addEventListener('load', {FIT_JS.strip()}); addEventListener('load', {SPOTS_JS})</script></body>")
 
 

@@ -16,6 +16,7 @@ export default function Account() {
   const [size, setSize] = useState(user.text_size)
   const [font, setFont] = useState(user.font)
   const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
   const [magId, setMagId] = useState(null)
   useEffect(() => {
     api('/magazines').then((m) => setMagId(m[0]?.id))
@@ -26,6 +27,17 @@ export default function Account() {
     setUser(u)
     setMsg('Saved.')
     setTimeout(() => setMsg(''), 2000)
+  }
+
+  const deleteAll = async () => {
+    if (!window.confirm(t('Delete all your data, including every printed issue?'))) return
+    setErr('')
+    try {
+      await api('/me', { method: 'DELETE' })
+      logout()
+    } catch (e) {
+      setErr(e.message)
+    }
   }
 
   const dirty = name !== user.name || email !== user.email || size !== user.text_size || font !== user.font
@@ -73,6 +85,12 @@ export default function Account() {
               <span className="muted">{t('Logged in as {code}', { code: user.code })}</span>
               <button className="btn" onClick={logout}>{t('Log out')}</button>
             </div>
+          </section>
+          <section className="card">
+            <h2>{t('Your data')}</h2>
+            <p className="hint">{t('Deletes your settings, your magazines and every printed issue. This cannot be undone.')}</p>
+            {err && <p className="error" role="alert">{err}</p>}
+            <button className="btn danger" onClick={deleteAll}>{t('Delete my data')}</button>
           </section>
         </div>
         <aside className="side">{magId && <PagePreview magId={magId} settings={{ text_size: size, font }} />}</aside>

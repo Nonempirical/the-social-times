@@ -20,8 +20,6 @@ export async function api(path, { method = 'GET', body } = {}) {
   return data
 }
 
-export const withCode = (url) => `${url}${url.includes('?') ? '&' : '?'}p=${encodeURIComponent(getCode())}`
-
 export const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '–'
 

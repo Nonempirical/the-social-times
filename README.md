@@ -8,7 +8,7 @@ or on a daily / weekly / monthly schedule.
 ```
 React (Vite) ──/api──▶ FastAPI ──▶ SQLite (users, magazines, post cache, issues)
                          │
-                         ├─ background worker ─▶ Instaloader (public profiles, polite queue)
+                         ├─ background worker ─▶ Apify (hosted scraper) or Instaloader (public profiles)
                          ├─ Claude API ─▶ post labels + relevance to the participant's description
                          └─ Playwright/Chromium ─▶ HTML print template ─▶ PDF + thumbnail
 ```
@@ -26,7 +26,9 @@ The first run creates `.env` from `.env.example`, installs everything (including
 Chromium) and builds the frontend. Later runs start in a few seconds.
 
 * `SCRAPER_MODE=demo` (default in `.env.example`) generates sample posts for any username, so you
-  can try the whole flow offline. Set `SCRAPER_MODE=instaloader` for real public Instagram profiles.
+  can try the whole flow offline. For real public Instagram profiles set `SCRAPER_MODE=apify`
+  (recommended, see [Collecting posts with Apify](#collecting-posts-with-apify)) or `instaloader`.
+  Real data also needs `PARTICIPANT_CODES`, otherwise the server refuses to start.
 * Put a free Groq key in `GROQ_API_KEY` (https://console.groq.com/keys) to switch on AI labelling and relevance,
   or an Anthropic key in `ANTHROPIC_API_KEY`.
   Without a key the app falls back to keyword matching and tells the participant so.
@@ -43,7 +45,26 @@ Chromium) and builds the frontend. Later runs start in a few seconds.
 
 Nothing in the code is machine-specific; everything is in `.env`.
 
-**Docker (recommended)**
+The app needs a server that keeps running (a background worker fetches posts and prints scheduled
+issues), a disk that survives restarts (database, pictures, PDFs) and Chromium (for PDFs).
+Serverless platforms such as Vercel don't offer these. Railway, Render, Fly.io or any VPS do.
+
+**Railway (recommended: deploys from GitHub on every push)**
+
+1. On https://railway.com create a project → *Deploy from GitHub repo* → pick this repository.
+   Railway finds `railway.json` and builds the `Dockerfile`.
+2. In the service: *Settings → Volumes → Add volume*, mount path `/data`. Without a volume every
+   deploy starts with an empty database.
+3. *Variables*: add at least `SCRAPER_MODE=apify`, `APIFY_TOKEN`, `PARTICIPANT_CODES`, `ADMIN_KEY`,
+   and `GROQ_API_KEY` or `ANTHROPIC_API_KEY`. The rest of `.env.example` is optional.
+4. *Settings → Networking → Generate domain* (or add your own). HTTPS is included.
+
+The health check is `/api/status`. Every push to the connected branch deploys again; the data in
+the volume stays. The app makes a database copy every night in `/data/backups` (the last 7 are
+kept); download the newest with
+`curl -H "X-Admin-Key: …" https://your-app/api/admin/backup -o backup.db`.
+
+**Docker on your own server**
 
 ```bash
 cp .env.example .env      # set SCRAPER_MODE, ANTHROPIC_API_KEY, PARTICIPANT_CODES, ADMIN_KEY
@@ -58,7 +79,39 @@ running with systemd or `tmux`. Back up `backend/data/` (or your `DATA_DIR`).
 
 ## How the pieces work
 
+### Collecting posts with Apify
+Participants never need Instagram themselves: the server collects the public posts of the creators
+they choose. Instagram quickly blocks requests that come straight from a server, so the
+recommended mode uses [Apify](https://apify.com)'s Instagram scraper, which runs on Apify's own
+servers and proxies.
+
+1. Create a free Apify account (no credit card; $5 of usage every month).
+2. Copy the API token from *Settings → API & Integrations* into `APIFY_TOKEN`, set `SCRAPER_MODE=apify`.
+3. Choose a limit: `APIFY_MONTHLY_POST_LIMIT` counts billed results and pauses collection when it
+   is reached. Already loaded posts keep printing, and creators show "collection paused".
+
+Cost: about $1.50–2.70 per 1,000 posts (check the Actor's pricing tab). Each creator is fetched
+once for all participants who follow them, and refreshes only ask for posts newer than the last
+fetch. Up to `APIFY_BATCH` profiles go into one Apify run.
+
+`APIFY_RESULTS_TYPE=details` asks for one result per profile (its latest ~12 posts and its profile
+picture) instead of one per post. Try it once and compare the cost in the Apify console: if it is
+billed as one result, it is about 10× cheaper.
+
+**A one-off study session within the free plan** (e.g. 20 participants × 15 creators, one issue each):
+
+```
+SCRAPER_MODE=apify
+POSTS_PER_CREATOR=8
+REFRESH_HOURS=720            # don't fetch anyone again
+AUTO_ISSUE=false             # participants print once, by hand
+APIFY_MONTHLY_POST_LIMIT=2500
+```
+
+Add the creators a few hours before the session, so everything has loaded when participants arrive.
+
 ### Scraping (`backend/app/scraper.py`, `worker.py`)
+* Apify: see above.
 * Instaloader, anonymous by default. Optional throwaway account: run
   `instaloader --login THROWAWAY_USER` once on the server and set `IG_SESSION_USER` (and
   `IG_SESSION_FILE` if the session file isn't in the default place).
@@ -110,10 +163,18 @@ thumbnail of page 1 for the dashboard.
 
 ## For the study
 
-* `PARTICIPANT_CODES=P01,P02,…` restricts who can log in (empty = any code).
-* `ADMIN_KEY=…` enables `GET /api/admin/export?key=…`: every participant's preferences, creators,
-  ranks and the list of posts (with scores) in each issue, as JSON.
+* `PARTICIPANT_CODES=P01,P02,…` restricts who can log in. It is required with real Instagram data
+  (`ALLOW_OPEN_LOGIN=true` overrides this for a private test). Prefer codes that are hard to
+  guess; after 30 wrong codes from one address in 15 minutes, logins from it wait 15 minutes.
+* `ADMIN_KEY=…` enables `GET /api/admin/export` (header `X-Admin-Key: …`): every participant's
+  preferences, creators, ranks and the list of posts (with scores) in each issue, as JSON.
+  `GET /api/admin/backup` downloads the newest database copy.
 * `AUTO_ISSUE=true` makes scheduled issues by itself; "Print an issue now" always works.
+  Scheduled issues are skipped while there is nothing to print.
+* Participants can delete all their data (settings, magazines, printed issues) under Settings.
+  Posts that no issue shows are deleted once they are 3 × `MAX_POST_AGE_DAYS` old.
+* Pictures and PDF links are signed links that expire after 1–2 days, so the participant code
+  never appears in a URL and the image cache isn't public.
 
 ## API overview
 
@@ -126,17 +187,20 @@ thumbnail of page 1 for the dashboard.
 | `PUT/DELETE /api/subscriptions/{id}`, `POST …/refresh` | rank, per-creator content types |
 | `POST /api/magazines/{id}/page` | live A4 page, with the score breakdown of every candidate |
 | `POST /api/magazines/{id}/issues` | generate an issue now |
-| `GET /api/issues`, `GET /api/issues/{id}/pdf`, `…/thumb` | issue list and files |
-| `GET /api/status` | scraper mode, AI on/off, queue |
+| `GET /api/issues`, `GET /api/issues/{id}/pdf`, `…/thumb` | issue list and files (signed links) |
+| `DELETE /api/me` | delete the participant and all their data |
+| `GET /api/status` | scraper mode, AI on/off, queue, Apify usage this month (also the health check) |
+| `GET /api/admin/export`, `GET /api/admin/backup` | study export and database copy (`X-Admin-Key`) |
 
 Auth is the `X-Participant` header (participant code). This is a study prototype, not a
 secure login: run it behind HTTPS and only give codes to participants.
 
 ## Known limits
 
-* Instagram changes and rate-limits unofficial access often. Expect occasional 401/429 pauses,
-  especially without a session; the queue handles this but fetching 400 profiles takes hours, so
-  add creators a day before a session or use demo mode for walkthroughs.
+* Instagram changes and rate-limits unofficial access often. With Instaloader expect occasional
+  401/429 pauses, especially without a session; the queue handles this but fetching 400 profiles
+  takes hours, so add creators a day before a session or use demo mode for walkthroughs. Apify
+  avoids most of this but costs money per result.
 * Only Instagram is implemented; Telegram/Facebook are shown as placeholders, as in the wireframes.
 * Videos are represented by their thumbnail; carousels by their first image.
 # the-social-times

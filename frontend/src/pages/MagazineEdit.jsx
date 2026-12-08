@@ -25,6 +25,7 @@ const STATUS = {
   error: 'error',
   private: 'private profile',
   not_found: 'not found',
+  paused: 'collection paused',
 }
 
 export default function MagazineEdit() {
@@ -65,8 +66,12 @@ export default function MagazineEdit() {
     const busy = mag.loading.length > 0 || mag.scoring > 0 || mag.subscriptions.some((s) => ['queued', 'fetching'].includes(s.status))
     if (!busy) return
     const t = setTimeout(async () => {
-      const m = await load()
-      if (m.scoring !== mag.scoring || JSON.stringify(m.subscriptions) !== JSON.stringify(mag.subscriptions)) setPreviewKey((k) => k + 1)
+      try {
+        const m = await load()
+        if (m.scoring !== mag.scoring || JSON.stringify(m.subscriptions) !== JSON.stringify(mag.subscriptions)) setPreviewKey((k) => k + 1)
+      } catch {
+        setMag((m) => ({ ...m })) // network hiccup: keep polling
+      }
     }, 4000)
     return () => clearTimeout(t)
   }, [mag, load])
@@ -107,32 +112,45 @@ export default function MagazineEdit() {
       setErr(e.message)
     }
   }
-  const updateSub = async (sub, body) => {
+  // runs a request and shows its error message instead of failing silently
+  const attempt = async (fn) => {
+    setErr('')
+    try {
+      await fn()
+    } catch (e) {
+      setErr(e.message)
+    }
+  }
+  const updateSub = (sub, body) => attempt(async () => {
     setMag(await api(`/subscriptions/${sub.id}`, { method: 'PUT', body }))
     setPreviewKey((k) => k + 1)
-  }
-  const removeSub = async (sub) => {
+  })
+  const removeSub = (sub) => {
     if (!window.confirm(t('Remove @{u} from this magazine?', { u: sub.username }))) return
-    setMag(await api(`/subscriptions/${sub.id}`, { method: 'DELETE' }))
-    setPreviewKey((k) => k + 1)
+    return attempt(async () => {
+      setMag(await api(`/subscriptions/${sub.id}`, { method: 'DELETE' }))
+      setPreviewKey((k) => k + 1)
+    })
   }
-  const addGroup = async (e) => {
+  const addGroup = (e) => {
     e.preventDefault()
     if (!newGroup.trim()) return
-    setMag(await api(`/magazines/${id}/groups`, { method: 'POST', body: { name: newGroup.trim() } }))
-    setNewGroup(null)
+    return attempt(async () => {
+      setMag(await api(`/magazines/${id}/groups`, { method: 'POST', body: { name: newGroup.trim() } }))
+      setNewGroup(null)
+    })
   }
-  const renameGroup = async (g, name) => {
+  const renameGroup = (g, name) => attempt(async () => {
     if (name.trim() && name.trim() !== g.name) setMag(await api(`/groups/${g.id}`, { method: 'PUT', body: { name: name.trim() } }))
-  }
-  const removeGroup = async (g) => {
+  })
+  const removeGroup = (g) => {
     if (window.confirm(t('Delete the group “{name}”? Its creators stay in your magazine.', { name: g.name })))
-      setMag(await api(`/groups/${g.id}`, { method: 'DELETE' }))
+      return attempt(async () => setMag(await api(`/groups/${g.id}`, { method: 'DELETE' })))
   }
-  const refreshSub = async (sub) => {
+  const refreshSub = (sub) => attempt(async () => {
     await api(`/subscriptions/${sub.id}/refresh`, { method: 'POST' })
-    load()
-  }
+    await load()
+  })
 
   const loading = mag.loading
   const printNow = async () => {
@@ -149,10 +167,12 @@ export default function MagazineEdit() {
     }
   }
 
-  const removeMag = async () => {
+  const removeMag = () => {
     if (!window.confirm(t('Delete “{title}” and all its issues?', { title: mag.title }))) return
-    await api(`/magazines/${id}`, { method: 'DELETE' })
-    nav('/magazines')
+    return attempt(async () => {
+      await api(`/magazines/${id}`, { method: 'DELETE' })
+      nav('/magazines')
+    })
   }
 
   const p = form.prefs
@@ -175,7 +195,7 @@ export default function MagazineEdit() {
       onDragStart={(e) => e.dataTransfer.setData('text/plain', s.id)}>
       <div className="sub-row">
         <div className="sub-who">
-          <Avatar key={s.status} username={s.username} />
+          <Avatar src={s.avatar_url} />
           <div>
             <div className="strong">{s.full_name || s.username}</div>
             <div className="small muted">@{s.username}{s.status === 'ready' && ` · ${t('{n} posts', { n: s.post_count })}`}</div>

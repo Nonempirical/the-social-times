@@ -8,15 +8,21 @@ RUN npx vite build
 
 # --- Python backend + Chromium for PDF rendering ---
 FROM python:3.12-slim
-ENV PYTHONUNBUFFERED=1 DATA_DIR=/data FRONTEND_DIST=/app/frontend/dist
+ENV PYTHONUNBUFFERED=1 DATA_DIR=/data FRONTEND_DIST=/app/frontend/dist PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN apt-get update && apt-get install -y --no-install-recommends \
       fonts-ebgaramond fonts-roboto fonts-liberation fonts-noto-color-emoji \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 app
 WORKDIR /app/backend
 COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && python -m playwright install --with-deps chromium
+RUN pip install --no-cache-dir -r requirements.txt && python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright
 COPY backend/app ./app
 COPY --from=web /web/dist /app/frontend/dist
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 VOLUME /data
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+# Starts as root only to hand the data volume to the "app" user, then runs the server as "app".
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
