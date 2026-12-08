@@ -21,7 +21,7 @@ COPY backend/app ./app
 COPY --from=web /web/dist /app/frontend/dist
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-VOLUME /data
+# No VOLUME line: Railway refuses it. Mount /data as a Railway volume, or with docker compose (./data).
 EXPOSE 8000
 # Starts as root only to hand the data volume to the "app" user, then runs the server as "app".
 ENTRYPOINT ["docker-entrypoint.sh"]
