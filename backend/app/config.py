@@ -43,7 +43,7 @@ IG_SESSION_FILE = os.getenv("IG_SESSION_FILE", "").strip()  # path written by `i
 FETCH_DELAY_MIN = _float("FETCH_DELAY_MIN", 20)  # seconds between two profiles
 FETCH_DELAY_MAX = _float("FETCH_DELAY_MAX", 45)
 RATE_LIMIT_PAUSE_MIN = _float("RATE_LIMIT_PAUSE_MIN", 30)  # pause the queue after a 429/401
-POSTS_PER_CREATOR = int(_float("POSTS_PER_CREATOR", 24))
+POSTS_PER_CREATOR = int(_float("POSTS_PER_CREATOR", 4))  # newest posts kept per creator (Apify: billed per post)
 MAX_POST_AGE_DAYS = int(_float("MAX_POST_AGE_DAYS", 40))
 REFRESH_HOURS = _float("REFRESH_HOURS", 24 if SCRAPER_MODE == "apify" else 12)
 

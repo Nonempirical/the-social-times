@@ -102,7 +102,7 @@ billed as one result, it is about 10× cheaper.
 
 ```
 SCRAPER_MODE=apify
-POSTS_PER_CREATOR=8
+POSTS_PER_CREATOR=4           # the default
 REFRESH_HOURS=720            # don't fetch anyone again
 AUTO_ISSUE=false             # participants print once, by hand
 APIFY_MONTHLY_POST_LIMIT=2500
@@ -120,7 +120,7 @@ Add the creators a few hours before the session, so everything has loaded when p
   the whole queue pauses for 30 minutes and retries by itself.
 * Posts are cached per creator and shared between participants, so 40 participants × 10
   creators is usually far fewer than 400 profiles. Stale creators are refreshed every 12 h.
-* Private or unknown profiles are shown as such in the UI. Only the last 40 days / 24 posts
+* Private or unknown profiles are shown as such in the UI. Only the last 40 days / 4 posts (`POSTS_PER_CREATOR`)
   are kept per creator.
 
 ### Understanding posts (`backend/app/llm.py`)
