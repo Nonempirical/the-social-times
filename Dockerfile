@@ -9,8 +9,9 @@ RUN npx vite build
 # --- Python backend + Chromium for PDF rendering ---
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 DATA_DIR=/data FRONTEND_DIST=/app/frontend/dist PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# libatomic1: needed by the Node.js that Playwright's installer runs
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      fonts-ebgaramond fonts-roboto fonts-liberation fonts-noto-color-emoji \
+      libatomic1 fonts-ebgaramond fonts-roboto fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 app
 WORKDIR /app/backend
