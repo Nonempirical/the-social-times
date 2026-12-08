@@ -35,7 +35,8 @@ FRONTEND_DIST = Path(os.getenv("FRONTEND_DIST", BACKEND_DIR.parent / "frontend" 
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
 
 # --- Scraping -------------------------------------------------------------
-# "instaloader" = real public Instagram profiles, "demo" = generated sample posts (offline)
+# "instaloader" = real public Instagram profiles, "apify" = the same through Apify's hosted scrapers,
+# "demo" = generated sample posts (offline)
 SCRAPER_MODE = os.getenv("SCRAPER_MODE", "instaloader").strip().lower()
 IG_SESSION_USER = os.getenv("IG_SESSION_USER", "").strip()  # optional throwaway account
 IG_SESSION_FILE = os.getenv("IG_SESSION_FILE", "").strip()  # path written by `instaloader --login`
@@ -46,15 +47,35 @@ POSTS_PER_CREATOR = int(_float("POSTS_PER_CREATOR", 24))
 MAX_POST_AGE_DAYS = int(_float("MAX_POST_AGE_DAYS", 40))
 REFRESH_HOURS = _float("REFRESH_HOURS", 12)
 
+# --- Apify (SCRAPER_MODE=apify, and the "load the accounts I follow" lookup) ------
+APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
+APIFY_POSTS_ACTOR = os.getenv("APIFY_POSTS_ACTOR", "apify~instagram-scraper").strip()
+APIFY_BATCH = max(1, int(_float("APIFY_BATCH", 10)))  # creators fetched in one Actor run
+# Any Actor that lists the accounts a public profile follows. Its input is APIFY_FOLLOWING_INPUT
+# with {username} replaced; check the Actor's input tab when you switch to another one.
+APIFY_FOLLOWING_ACTOR = os.getenv("APIFY_FOLLOWING_ACTOR", "").strip()
+APIFY_FOLLOWING_INPUT = os.getenv("APIFY_FOLLOWING_INPUT", '{"usernames": ["{username}"], "maxItems": 2000}').strip()
+# Offer the lookup in the creator picker (demo mode makes up a list, so it can be tried offline)
+FOLLOWING_LOOKUP = SCRAPER_MODE == "demo" or bool(APIFY_TOKEN and APIFY_FOLLOWING_ACTOR)
+
 # --- LLM ------------------------------------------------------------------
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b").strip()
-# "groq" or "anthropic"; empty = whichever has a key (Groq first)
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or ("groq" if GROQ_API_KEY else "anthropic")
-LLM_ENABLED = _bool("LLM_ENABLED", True) and bool(GROQ_API_KEY if LLM_PROVIDER == "groq" else ANTHROPIC_API_KEY)
-USE_GROQ = LLM_ENABLED and LLM_PROVIDER == "groq"
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5-mini").strip()
+OPENAI_VISION_MODEL = os.getenv("OPENAI_VISION_MODEL", "").strip() or OPENAI_MODEL
+OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "low").strip()  # empty = model default
+# "openai", "groq" or "anthropic"; empty = whichever has a key (OpenAI, then Groq, then Claude)
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or (
+    "openai" if OPENAI_API_KEY else "groq" if GROQ_API_KEY else "anthropic")
+_KEYS = {"openai": OPENAI_API_KEY, "groq": GROQ_API_KEY, "anthropic": ANTHROPIC_API_KEY}
+LLM_ENABLED = _bool("LLM_ENABLED", True) and bool(_KEYS.get(LLM_PROVIDER))
+# OpenAI and Groq share one client (both speak the OpenAI chat API), see chat.py
+USE_CHAT_API = LLM_ENABLED and LLM_PROVIDER in ("openai", "groq")
+CHAT_MODEL = OPENAI_MODEL if LLM_PROVIDER == "openai" else GROQ_MODEL
+CHAT_VISION_MODEL = OPENAI_VISION_MODEL if LLM_PROVIDER == "openai" else GROQ_VISION_MODEL
 LLM_MODEL = os.getenv("LLM_MODEL", "claude-opus-5-5").strip()
 LLM_FALLBACKS = _bool("LLM_FALLBACKS", True)  # server-side refusal fallback (Claude API only)
 

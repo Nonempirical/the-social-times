@@ -8,8 +8,8 @@ or on a daily / weekly / monthly schedule.
 ```
 React (Vite) ──/api──▶ FastAPI ──▶ SQLite (users, magazines, post cache, issues)
                          │
-                         ├─ background worker ─▶ Instaloader (public profiles, polite queue)
-                         ├─ Claude API ─▶ post labels + relevance to the participant's description
+                         ├─ background worker ─▶ Instaloader or Apify (public profiles, shared queue)
+                         ├─ OpenAI / Groq / Claude ─▶ post labels + relevance to the participant's description
                          └─ Playwright/Chromium ─▶ HTML print template ─▶ PDF + thumbnail
 ```
 
@@ -26,9 +26,10 @@ The first run creates `.env` from `.env.example`, installs everything (including
 Chromium) and builds the frontend. Later runs start in a few seconds.
 
 * `SCRAPER_MODE=demo` (default in `.env.example`) generates sample posts for any username, so you
-  can try the whole flow offline. Set `SCRAPER_MODE=instaloader` for real public Instagram profiles.
-* Put a free Groq key in `GROQ_API_KEY` (https://console.groq.com/keys) to switch on AI labelling and relevance,
-  or an Anthropic key in `ANTHROPIC_API_KEY`.
+  can try the whole flow offline. Set `SCRAPER_MODE=instaloader` or `SCRAPER_MODE=apify` (with
+  `APIFY_TOKEN`) for real public Instagram profiles.
+* Put an OpenAI key in `OPENAI_API_KEY` to switch on AI labelling and relevance, or a free Groq key
+  in `GROQ_API_KEY` (https://console.groq.com/keys), or an Anthropic key in `ANTHROPIC_API_KEY`.
   Without a key the app falls back to keyword matching and tells the participant so.
 * `./start.sh --dev` runs the backend with auto-reload and the Vite dev server on http://localhost:5173.
 
@@ -69,8 +70,29 @@ running with systemd or `tmux`. Back up `backend/data/` (or your `DATA_DIR`).
   creators is usually far fewer than 400 profiles. Stale creators are refreshed every 12 h.
 * Private or unknown profiles are shown as such in the UI. Only the last 40 days / 24 posts
   are kept per creator.
+* `SCRAPER_MODE=apify` fetches the same public data through Apify's hosted
+  [Instagram Scraper](https://apify.com/apify/instagram-scraper) instead, so no account or IP of
+  ours gets blocked. Up to `APIFY_BATCH` creators go into one run, without the polite pause; a
+  second small run fetches profile pictures and tells private profiles apart. The token stays on
+  the server. If Apify fails or runs out of credit, the queue pauses like after a rate limit.
 
-### Understanding posts (`backend/app/llm.py`)
+### "Pick from the accounts you follow" (`scraper.following`, `POST /api/magazines/{id}/following`)
+* Optional, next to adding creators by hand. A participant whose own profile is public types their
+  username, and an Apify Actor (`APIFY_FOLLOWING_ACTOR`) lists the accounts it follows. They tick
+  the ones they want; private accounts are counted but can't be picked.
+* No Instagram login, no password or session of the participant's. GDPR: the list is sent to the
+  participant's browser and never written to the database; only the accounts they add become
+  subscriptions. One lookup per participant per minute, because each costs Apify credit.
+* Following-list Actors are made by the community and differ in input. Pick one that needs no
+  cookies, then set `APIFY_FOLLOWING_INPUT` to its input with `{username}` in place of the name.
+  The answer is read leniently (`username`, `full_name`/`fullName`, `is_private`/`isPrivate`).
+* In demo mode the list is made up, so the flow can be tried offline.
+
+### Understanding posts (`backend/app/llm.py`, `chat.py`)
+* Provider: OpenAI if `OPENAI_API_KEY` is set, else Groq, else Claude (`LLM_PROVIDER` forces one).
+  OpenAI and Groq share `chat.py` (both use the chat-completions API with a strict JSON schema);
+  scoring runs in the background and the preview shows how many posts are left.
+  OpenAI's model is `OPENAI_MODEL` (default `gpt-5-mini`, reasoning effort `low`).
 * **Labels (once per post, shared):** the AI returns the kind of post (photo, text, shared),
   whether it is sponsored, which topics apply (`backend/app/topics.py`) and a short description.
 * **Relevance (per participant description, cached by its hash):** a text-only request scores

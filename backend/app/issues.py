@@ -31,8 +31,8 @@ def loading_creators(mag_id: int) -> list[str]:
 
 
 def scoring_left(mag: dict) -> int:
-    """Posts the AI still has to read (only Groq works in the background). Looking also starts it."""
-    if not config.USE_GROQ:
+    """Posts the AI still has to read (OpenAI and Groq work in the background). Looking also starts it."""
+    if not config.USE_CHAT_API:
         return 0
     prefs = rank_magazine(mag)["prefs"]
     return llm.scoring_left(prefs["prompt"])

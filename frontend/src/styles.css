@@ -132,6 +132,9 @@ dd { margin: 0; }
 .group-head { display: flex; gap: 0.5rem; padding-bottom: 0.75rem; }
 .group-head input { font-weight: 700; border-color: transparent transparent var(--rule); padding-left: 0; }
 .group-head input:hover, .group-head input:focus { border-color: var(--ink); padding-left: 0.75rem; }
+.picker { display: grid; gap: 0.75rem; border: 1px solid var(--ink); padding: 1rem; margin: 0.5rem 0 1rem; }
+.picker-list { list-style: none; padding: 0; margin: 0; max-height: 22rem; overflow-y: auto; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.picker-list .check { overflow-wrap: anywhere; }
 .chip { font-size: 0.75rem; border: 1px solid var(--ink); padding: 0.125rem 0.5rem; border-radius: 99px; white-space: nowrap; }
 .chip.queued, .chip.fetching { background: var(--glow); }
 .chip.error, .chip.private, .chip.not_found { color: var(--danger); border-color: var(--danger); }

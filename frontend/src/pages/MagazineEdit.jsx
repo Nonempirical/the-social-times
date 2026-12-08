@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, fmtDate } from '../api.js'
 import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
+import FollowingPicker from '../components/FollowingPicker.jsx'
 import PagePreview from '../components/PagePreview.jsx'
 import SaveBar from '../components/SaveBar.jsx'
 import { IssueViewer } from '../components/Viewer.jsx'
@@ -265,6 +266,7 @@ export default function MagazineEdit() {
                 <button className="btn primary">{t('Add')}</button>
               </div>
             </form>
+            {mag.following_lookup && <FollowingPicker magId={id} onAdded={(m) => { setMag(m); setPreviewKey((k) => k + 1) }} />}
             {[...mag.groups, { id: 0, name: t('No group') }].map((g) => {
               const subs = mag.subscriptions.filter((s) => (s.group_id || 0) === g.id)
               return (

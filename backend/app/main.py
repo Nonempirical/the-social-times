@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -112,6 +113,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
                 s["status"], s["post_count"] = "queued", 0
         out["loading"] = issues.loading_creators(m["id"])
         out["scoring"] = issues.scoring_left(m)
+        out["following_lookup"] = config.FOLLOWING_LOOKUP
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
         out["subscriptions"] = [{
             "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "rank": s["rank"],
@@ -184,6 +186,61 @@ def add_subscription(mag_id: int, body: SubIn, u=Depends(current_user)):
        (mag_id, username, body.rank, now_iso()))
     worker.enqueue(username, front=True)  # start fetching right away
     return magazine_public(own_magazine(mag_id, u), full=True)
+
+
+class BulkSubIn(BaseModel):
+    usernames: list[str] = Field(max_length=300)
+    rank: int = Field(default=3, ge=1, le=5)
+
+
+@app.post("/api/magazines/{mag_id}/subscriptions/bulk")
+def add_subscriptions(mag_id: int, body: BulkSubIn, u=Depends(current_user)):
+    """Several creators at once, e.g. ticked in the list of accounts the participant follows."""
+    own_magazine(mag_id, u)
+    names = []
+    for raw in body.usernames:
+        try:
+            names.append(scraper.normalise_username(raw))
+        except ValueError:
+            continue
+    for username in dict.fromkeys(names):
+        if q1("SELECT 1 FROM subscriptions WHERE magazine_id=? AND username=?", (mag_id, username)):
+            continue
+        ex("INSERT INTO subscriptions(magazine_id, username, rank, created_at) VALUES (?,?,?,?)",
+           (mag_id, username, body.rank, now_iso()))
+        worker.enqueue(username)
+    return magazine_public(own_magazine(mag_id, u), full=True)
+
+
+class FollowingIn(BaseModel):
+    username: str
+
+
+_last_lookup: dict[int, float] = {}  # user id -> time of their last lookup (each one costs Apify credit)
+
+
+@app.post("/api/magazines/{mag_id}/following")
+def following(mag_id: int, body: FollowingIn, u=Depends(current_user)):
+    """The accounts a participant's *public* profile follows, to pick creators from.
+    Opt-in and data-minimising: the list goes back to the browser and is not stored; only the
+    accounts the participant then adds become subscriptions."""
+    own_magazine(mag_id, u)
+    if not config.FOLLOWING_LOOKUP:
+        raise HTTPException(404, "Loading the accounts you follow is not switched on.")
+    try:
+        username = scraper.normalise_username(body.username)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if config.SCRAPER_MODE != "demo" and time.time() - _last_lookup.get(u["id"], 0) < 60:
+        raise HTTPException(429, "Please wait a minute before loading the list again.")
+    _last_lookup[u["id"]] = time.time()
+    try:
+        accounts = scraper.following(username)
+    except scraper.FollowingUnavailable as e:
+        raise HTTPException(502, str(e))
+    added = {r["username"] for r in q("SELECT username FROM subscriptions WHERE magazine_id=?", (mag_id,))}
+    accounts.sort(key=lambda a: (a["is_private"], a["username"]))
+    return {"accounts": [a | {"added": a["username"] in added} for a in accounts]}
 
 
 class SubUpdate(BaseModel):
@@ -370,8 +427,9 @@ def issue_thumb(issue_id: int, p: str = "", x_participant: str = Header(default=
 # ------------------------------------------------------------- status ----
 @app.get("/api/status")
 def status():
-    return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_model": config.GROQ_MODEL if config.USE_GROQ else config.LLM_MODEL,
-            "instagram_session": bool(config.IG_SESSION_USER), "worker": worker.status()}
+    return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_provider": config.LLM_PROVIDER,
+            "llm_model": config.CHAT_MODEL if config.USE_CHAT_API else config.LLM_MODEL,
+            "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status()}
 
 
 @app.get("/api/admin/export")
