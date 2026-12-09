@@ -2,10 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { getLang, t } from '../i18n.js'
 import { LeftOut, PostSpots } from './Explain.jsx'
-import Viewer from './Viewer.jsx'
+import Viewer, { pageSize } from './Viewer.jsx'
 
-const W = 793.7 // A4 in CSS pixels (96 per inch)
-const H = 1122.5
 const LENS = 260
 const CARD_IN = 85.6 / 25.4 // width of a bank card, in inches
 
@@ -57,6 +55,7 @@ export default function PagePreview({ magId, settings, refreshKey, explain }) {
   }, [])
 
   const pages = doc?.pages || 1
+  const [W, H] = pageSize(doc)
   const cur = Math.min(page, pages - 1)
   const scale = width / W
   const real = ppi / 96

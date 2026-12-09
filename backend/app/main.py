@@ -99,6 +99,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
     last = q1("SELECT * FROM issues WHERE magazine_id=? ORDER BY id DESC LIMIT 1", (m["id"],))
     out = {
         "id": m["id"], "title": m["title"], "interval": m["interval"], "page_limit": m["page_limit"],
+        "orientation": m.get("orientation") or "portrait",
         "last_published": last["created_at"] if last else None,
         "next_issue_at": issues.next_issue_at(m).isoformat(timespec="seconds"),
         "slots": slots_for(m["page_limit"]),
@@ -132,14 +133,16 @@ class MagazineIn(BaseModel):
     title: str | None = Field(default=None, max_length=60)
     interval: str | None = Field(default=None, pattern="^(day|week|month)$")
     page_limit: int | None = Field(default=None, ge=1, le=6)
+    orientation: str | None = Field(default=None, pattern="^(portrait|landscape)$")
     prefs: dict | None = None
 
 
 @app.post("/api/magazines")
 def create_magazine(body: MagazineIn, u=Depends(current_user)):
-    mid = ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-             " VALUES (?,?,?,?,?,?,?)",
+    mid = ex("INSERT INTO magazines(user_id, title, interval, page_limit, orientation, prefs, created_at, updated_at)"
+             " VALUES (?,?,?,?,?,?,?,?)",
              (u["id"], body.title or "New magazine", body.interval or "week", body.page_limit or 2,
+              body.orientation or "portrait",
               json.dumps(merged_prefs(body.prefs)), now_iso(), now_iso()))
     return magazine_public(q1("SELECT * FROM magazines WHERE id=?", (mid,)), full=True)
 
@@ -154,9 +157,9 @@ def update_magazine(mag_id: int, body: MagazineIn, u=Depends(current_user)):
     m = own_magazine(mag_id, u)
     title = body.title.strip() if body.title and body.title.strip() else m["title"]
     prefs = merged_prefs(body.prefs) if body.prefs is not None else merged_prefs(m["prefs"])
-    ex("UPDATE magazines SET title=?, interval=?, page_limit=?, prefs=?, updated_at=? WHERE id=?",
-       (title, body.interval or m["interval"], body.page_limit or m["page_limit"], json.dumps(prefs),
-        now_iso(), mag_id))
+    ex("UPDATE magazines SET title=?, interval=?, page_limit=?, orientation=?, prefs=?, updated_at=? WHERE id=?",
+       (title, body.interval or m["interval"], body.page_limit or m["page_limit"],
+        body.orientation or m.get("orientation") or "portrait", json.dumps(prefs), now_iso(), mag_id))
     return magazine_public(own_magazine(mag_id, u), full=True)
 
 
@@ -363,6 +366,7 @@ def _check_printable(m: dict):
 def page_preview(mag_id: int, body: PageIn, u=Depends(current_user)):
     args, r, prompt_pending = _draft(mag_id, body, u)
     return {"html": pdf.preview_html(*args), "pages": args[0]["page_limit"], "title": args[0]["title"],
+            "landscape": args[0].get("orientation") == "landscape",
             "weights": r.get("weights", {}), "prompt_pending": prompt_pending,
             "posts": [{k: p.get(k) for k in EXPLAIN} for p in r["selected"]],
             "left_out": [{k: p.get(k) for k in EXPLAIN} for p in r["posts"] if not p["selected"]]}
@@ -415,7 +419,8 @@ def issue_page(issue_id: int, x_participant: str = Header(default="")):
     if not path.exists():
         raise HTTPException(404, "Issue not found")
     text = path.read_text(encoding="utf-8")
-    return {"html": pdf.for_browser(text), "pages": text.count('<section class="page">')}
+    return {"html": pdf.for_browser(text), "pages": text.count('<section class="page">'),
+            "landscape": '<body class="landscape">' in text}
 
 
 @app.get("/api/issues/{issue_id}/thumb")

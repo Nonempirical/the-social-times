@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, getCode } from '../api.js'
 import { t, tServer } from '../i18n.js'
 
-const W = 793.7 // A4 in CSS pixels (96 per inch)
-const H = 1122.5
+// A4 in CSS pixels (96 per inch), upright or on its side
+export const pageSize = (doc) => (doc?.landscape ? [1122.5, 793.7] : [793.7, 1122.5])
 const MAX_ZOOM = 5 // times "fit page"
 const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(1, z))
 
@@ -39,6 +39,7 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const pages = doc?.pages || 1
+  const [W, H] = pageSize(doc)
 
   useEffect(() => {
     const d = dialog.current

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS magazines (
     title TEXT NOT NULL,
     interval TEXT DEFAULT 'week',
     page_limit INTEGER DEFAULT 2,
+    orientation TEXT DEFAULT 'portrait',
     prefs TEXT DEFAULT '{}',
     created_at TEXT,
     updated_at TEXT
@@ -141,6 +142,8 @@ def init_db():
         c.execute("ALTER TABLE post_labels ADD COLUMN sponsored INTEGER DEFAULT 0")
     if "group_id" not in [r["name"] for r in c.execute("PRAGMA table_info(subscriptions)")]:
         c.execute("ALTER TABLE subscriptions ADD COLUMN group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL")
+    if "orientation" not in [r["name"] for r in c.execute("PRAGMA table_info(magazines)")]:
+        c.execute("ALTER TABLE magazines ADD COLUMN orientation TEXT DEFAULT 'portrait'")
     if c.execute("PRAGMA user_version").fetchone()[0] < 1:
         # one-off: profiles cut short by the old pinned-post bug are loaded again
         c.execute("UPDATE creators SET status='queued', last_fetched_at=NULL WHERE source='instagram' AND post_count<6")
