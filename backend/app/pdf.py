@@ -10,13 +10,15 @@ thin strip; crops keep the upper part of a picture, where faces usually are. Cap
 """
 import html
 import logging
+import re
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import unquote
 
 from PIL import Image
 
-from . import config
+from . import config, links
 from .db import parse_dt
 
 log = logging.getLogger("pdf")
@@ -88,7 +90,12 @@ body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webki
 FIT_JS = """
 () => {
   for (const el of document.querySelectorAll('.cap')) {
-    if (el.scrollHeight <= el.clientHeight + 1) continue;
+    if (el.scrollHeight <= el.clientHeight + 1) continue;  // fits: printed exactly as posted
+    if (el.dataset.short !== undefined) {   // too long: first the cleaned-up version (see clean_caption)
+      el.textContent = el.dataset.short;
+      delete el.dataset.short;
+      if (el.scrollHeight <= el.clientHeight + 1) continue;
+    }
     let words = el.textContent.split(/\\s+/);
     let lo = 0, hi = words.length;
     while (lo < hi) {                      // binary search the longest prefix that fits
@@ -158,8 +165,41 @@ def _tall(img: tuple[str, float] | None, below: float = TALL) -> str:
     return f'" style="--ar:{img[1]:.3f}"'
 
 
+# ---- caption clean-up for print (the AI and the explanations still see the original) ----
+_EMOJI = r"(?:[\U0001F000-\U0001FAFF☀-➿⬀-⯿][️\U0001F3FB-\U0001F3FF]*(?:‍[\U0001F000-\U0001FAFF☀-➿][️]*)*)"
+_EMOJI_RUN = re.compile(rf"({_EMOJI}(?:\s*{_EMOJI}){{2}})(?:\s*{_EMOJI})+")  # 4 or more in a row
+_TAG = r"#[^\s#]+"
+_TAG_LINE = re.compile(rf"^[\s.·•|,-]*{_TAG}(?:[\s.·•|,-]*{_TAG})*[\s.·•|,-]*$")  # a line of only hashtags
+_TRAILING_TAGS = re.compile(rf"(?:\s*{_TAG}[.,!]?)+\s*$")
+_SPACER = re.compile(r"^\s*[.·•_—–-]{1,3}\s*$")  # the ". . ." lines people use to push hashtags down
+_LINK_IN_BIO = re.compile(r"link (?:is )?(?:in|i) (?:my |the |der |min )?bio\b|länk i (?:min )?bio\b", re.I)
+
+
+def clean_caption(text: str) -> str:
+    """Shortens a caption for print without changing its words. Only used when the caption
+    doesn't fit its box (FIT_JS); a caption that fits is printed as posted.
+    Removes, in that case:
+    hashtag-only lines and trailing hashtags, "link in bio" sentences, spacer lines and runs of
+    empty lines are removed, and rows of more than 3 emoji are cut to 3. Mentions are kept."""
+    lines = []
+    for line in (text or "").replace("\r", "").split("\n"):
+        if _TAG_LINE.match(line) or _SPACER.match(line):
+            continue
+        if _LINK_IN_BIO.search(line):  # drop the sentence that says it, keep the rest of the line
+            line = " ".join(s for s in re.split(r"(?<=[.!?])\s+", line) if not _LINK_IN_BIO.search(s))
+        lines.append(_EMOJI_RUN.sub(r"\1", line).rstrip())
+    out = re.sub(r"\n{2,}", "\n", "\n".join(lines)).strip()  # no empty lines on paper
+    return _TRAILING_TAGS.sub("", out).strip()
+
+
 def _caption(p: dict) -> str:
-    return html.escape((p.get("caption") or "").strip() or p.get("description") or "")
+    """The caption box: the text as posted, plus the cleaned-up version for when it doesn't fit."""
+    original = (p.get("caption") or "").strip()
+    if not original:
+        return f'<div class="cap">{html.escape(p.get("description") or "")}</div>'
+    short = clean_caption(original) or p.get("description") or ""
+    extra = f' data-short="{html.escape(short)}"' if short != original else ""
+    return f'<div class="cap"{extra}>{html.escape(original)}</div>'
 
 
 def _tags(p: dict, lang: str) -> str:
@@ -184,7 +224,7 @@ def _card(p: dict | None, lang: str, tall_below: float = TALL) -> str:
     return (f'<div class="card{"" if img else " noimg"}{_tall(img, tall_below)}>{imgtag}<div class="body">'
             f'<div class="who">{_ava(p)}{html.escape(p["full_name"])}{_tags(p, lang)}</div>'
             f'<div class="meta">@{html.escape(p["username"])} · {_date(p["taken_at"], lang)}</div>'
-            f'<div class="cap">{_caption(p)}</div></div></div>')
+            f'{_caption(p)}</div></div>')
 
 
 def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_start: str, window_end: str) -> str:
@@ -208,7 +248,7 @@ def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_s
                      + f'<div class="txt"><div class="label">{L["top"]}{_tags(hero, lang)}</div>'
                        f'<h2>{_ava(hero)}{html.escape(hero["full_name"])}</h2>'
                        f'<div class="meta">@{html.escape(hero["username"])} · {_date(hero["taken_at"], lang)}</div>'
-                       f'<div class="cap">{_caption(hero)}</div></div></div>')
+                       f'{_caption(hero)}</div></div>')
     else:
         hero_html = f'<div class="hero noimg"><div class="empty">{L["empty"]}</div></div>'
     first = rest[:FIRST_PAGE_SLOTS - 1]
@@ -240,7 +280,8 @@ def preview_html(*args) -> str:
 
 
 def for_browser(text: str) -> str:
-    h = text.replace(config.MEDIA_DIR.as_uri(), "/media")
+    # local image files become signed /media links (pictures are only shown to logged-in participants)
+    h = re.sub(re.escape(config.MEDIA_DIR.as_uri()) + r"/([^\"'<>\s]+)", lambda m: links.media_url(unquote(m.group(1))), text)
     return h.replace("</body>", f"<script>addEventListener('load', {FIT_JS.strip()}); addEventListener('load', {SPOTS_JS})</script></body>")
 
 

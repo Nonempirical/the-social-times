@@ -23,7 +23,7 @@ export default function Why({ post: p, doc }) {
   const crowded = p.score > Math.min(...doc.posts.map((x) => x.final))
   return (
     <div className="why">
-      <div className="small"><Avatar username={p.username} /><span className="strong">{p.full_name}</span> · {fmtDate(p.taken_at)}</div>
+      <div className="small"><Avatar src={p.avatar_url} /><span className="strong">{p.full_name}</span> · {fmtDate(p.taken_at)}</div>
       <p className="strong">
         {p.excluded ? t('Left out: {x}', { x: tServer(p.excluded) })
           : p.selected ? t('Stands out for: {x}', { x: t(top[1]) })

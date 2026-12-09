@@ -1,10 +1,10 @@
-"""Fetch recent posts for one creator and store them in the shared post cache.
+"""Fetch recent posts for creators and store them in the shared post cache.
 
 Three back-ends:
-  * instaloader - real *public* Instagram profiles. Anonymous by default; set
-    IG_SESSION_USER / IG_SESSION_FILE to use a throwaway account's session.
-  * apify       - real public profiles through Apify's hosted Instagram Scraper (APIFY_TOKEN).
-    Faster and no account of ours at risk; several creators are fetched in one run.
+  * apify       - Apify's hosted Instagram scraper (paid per result). Runs on Apify's servers
+    and proxies, so it is not blocked like requests from our own server. Many profiles per run.
+  * instaloader - real *public* Instagram profiles, straight from this server. Anonymous by default;
+    set IG_SESSION_USER / IG_SESSION_FILE to use a throwaway account's session.
   * demo        - deterministic generated posts, so the whole pipeline can be
     tested offline (or when Instagram rate-limits you during a study session).
 """
@@ -13,6 +13,7 @@ import json
 import logging
 import random
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -20,7 +21,7 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config
-from .db import ex, now_iso, tx
+from .db import ex, now_iso, q1, tx
 
 log = logging.getLogger("scraper")
 
@@ -33,6 +34,10 @@ class ProfileUnavailable(Exception):
     def __init__(self, status: str, msg: str):
         super().__init__(msg)
         self.status = status
+
+
+class CollectionPaused(Exception):
+    """The scraping service's credit or our own monthly limit is used up. Already loaded posts still print."""
 
 
 @dataclass
@@ -78,8 +83,8 @@ def _save_image(username: str, shortcode: str, data: bytes | None) -> str | None
     return rel
 
 
-def store(username: str, full_name: str, posts: list[FetchedPost], source: str) -> list[str]:
-    """Upsert posts; returns the shortcodes that are new."""
+def store(username: str, full_name: str | None, posts: list[FetchedPost], source: str) -> list[str]:
+    """Upsert posts; returns the shortcodes that are new. full_name None keeps the stored one."""
     new = []
     files = {p.shortcode: _save_image(username, p.shortcode, p.image_bytes) for p in posts}
     with tx() as c:
@@ -103,7 +108,7 @@ def store(username: str, full_name: str, posts: list[FetchedPost], source: str) 
         count = c.execute("SELECT COUNT(*) FROM posts WHERE username=? AND (?='demo' OR shortcode NOT LIKE 'demo\\_%' ESCAPE '\\')",
                           (username, source)).fetchone()[0]
         c.execute(
-            "UPDATE creators SET full_name=?, status='ready', error='', last_fetched_at=?, post_count=?, source=?"
+            "UPDATE creators SET full_name=COALESCE(?, full_name), status='ready', error='', last_fetched_at=?, post_count=?, source=?"
             " WHERE username=?",
             (full_name, now_iso(), count, source, username),
         )
@@ -115,27 +120,13 @@ def fetch(username: str) -> tuple[str, list[FetchedPost], str]:
         name, posts = demo_fetch(username)
         return name, posts, "demo"
     if config.SCRAPER_MODE == "apify":
-        got = apify_fetch_many([username])[username]
-        if isinstance(got, Exception):
-            raise got
-        return got[0], got[1], "instagram"
+        res = apify_fetch_many([username])[username]
+        if isinstance(res, ProfileUnavailable):
+            raise res
+        name, posts = res
+        return name or username, posts, "instagram"
     name, posts = instaloader_fetch(username)
     return name, posts, "instagram"
-
-
-def fetch_many(usernames: list[str]) -> dict[str, tuple[str, list[FetchedPost], str] | Exception]:
-    """Several creators at once (one Apify run). Other modes fetch them one by one.
-    A profile that can't be read maps to its ProfileUnavailable; RateLimited is raised for the whole batch."""
-    if config.SCRAPER_MODE != "apify":
-        out = {}
-        for u in usernames:
-            try:
-                out[u] = fetch(u)
-            except ProfileUnavailable as e:
-                out[u] = e
-        return out
-    return {u: (v if isinstance(v, Exception) else (v[0], v[1], "instagram"))
-            for u, v in apify_fetch_many(usernames).items()}
 
 
 # --------------------------------------------------------------------------
@@ -179,9 +170,6 @@ def has_avatar(username: str) -> bool:
 
 def fetch_avatar(username: str) -> None:
     """For creators that were loaded before profile pictures existed (one request)."""
-    if config.SCRAPER_MODE == "apify":
-        _apify_details([username])
-        return
     import instaloader
 
     L = _get_loader()
@@ -237,159 +225,168 @@ def instaloader_fetch(username: str) -> tuple[str, list[FetchedPost]]:
 
 
 # --------------------------------------------------------------------------
-# Apify (hosted scrapers; the token never leaves the server)
+# Apify (hosted scraper, paid per result)
 # --------------------------------------------------------------------------
-class ApifyError(Exception):
-    pass
+APIFY_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
+TYPENAMES = {"Image": "GraphImage", "Video": "GraphVideo", "Sidecar": "GraphSidecar"}
 
 
-def _apify_run(actor: str, payload: dict, timeout: int = 280) -> list[dict]:
-    """Run an Actor, wait for it and return its dataset items."""
-    if not config.APIFY_TOKEN:
-        raise ApifyError("APIFY_TOKEN is not set.")
-    try:
-        r = requests.post(
-            f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items",
-            params={"timeout": timeout, "clean": "true", "format": "json"}, json=payload,
-            headers={"Authorization": f"Bearer {config.APIFY_TOKEN}"}, timeout=timeout + 30,
-        )
-    except requests.RequestException as e:
-        raise ApifyError(f"Apify connection error: {type(e).__name__}")
-    if r.status_code == 429:
-        raise RateLimited("Apify rate limit")
-    if r.status_code == 402:
-        raise ApifyError("The Apify account is out of credit.")
-    if r.status_code not in (200, 201):
-        raise ApifyError(f"Apify answered {r.status_code}: {r.text[:300]}")
-    try:
-        items = r.json()
-    except ValueError:
-        raise ApifyError("Apify sent an unreadable answer")
-    return items if isinstance(items, list) else []
+def _month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-def _first(d: dict, *keys, default=None):
-    for k in keys:
-        if d.get(k) not in (None, ""):
-            return d[k]
-    return default
+def usage_this_month() -> int:
+    r = q1("SELECT results FROM usage WHERE month=?", (_month(),))
+    return r["results"] if r else 0
 
 
-def _owner(item: dict) -> str:
-    u = _first(item, "ownerUsername", "username")
-    if not u:  # error items only carry the URL that was asked for
-        m = re.search(r"instagram\.com/([A-Za-z0-9._]+)", str(_first(item, "inputUrl", "url", default="")))
-        u = m.group(1) if m else ""
-    return u.lower()
+def add_usage(n: int) -> None:
+    if n:
+        ex("INSERT INTO usage(month, results) VALUES (?, ?)"
+           " ON CONFLICT(month) DO UPDATE SET results = results + excluded.results", (_month(), n))
 
 
-def _apify_error(item: dict) -> ProfileUnavailable:
-    text = f"{item.get('error', '')} {item.get('errorDescription', '')}".lower()
-    if "private" in text or "restricted" in text:
-        return ProfileUnavailable("private", "This profile is private. Only public profiles can be included.")
-    return ProfileUnavailable("not_found", "No Instagram profile with this name.")
+def results_per_profile() -> int:
+    """What one profile costs, in billed results, at most."""
+    return 1 if config.APIFY_RESULTS_TYPE == "details" else config.POSTS_PER_CREATOR
+
+
+def apify_budget_left() -> int | None:
+    """Billed results left this month under APIFY_MONTHLY_POST_LIMIT (None = no limit)."""
+    if config.APIFY_MONTHLY_POST_LIMIT <= 0:
+        return None
+    return max(0, config.APIFY_MONTHLY_POST_LIMIT - usage_this_month())
+
+
+def _dt(s: str) -> datetime:
+    d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _username_of(item: dict) -> str | None:
+    for k in ("ownerUsername", "username"):
+        if item.get(k):
+            return str(item[k]).lower()
+    for k in ("inputUrl", "url"):
+        m = re.search(r"instagram\.com/([A-Za-z0-9._]+)", str(item.get(k) or ""))
+        if m and m.group(1) not in ("p", "reel", "explore"):
+            return m.group(1).lower()
+    return None
 
 
 def _download(url: str | None) -> bytes | None:
     if not url:
         return None
     try:
-        resp = requests.get(url, timeout=30)
-        return resp.content if resp.ok else None
+        r = requests.get(url, timeout=30)
+        return r.content if r.ok else None
     except requests.RequestException as e:
         log.warning("image download failed: %s", type(e).__name__)
         return None
 
 
-TYPENAMES = {"Image": "GraphImage", "Video": "GraphVideo", "Sidecar": "GraphSidecar"}
+def _apify_error(item: dict) -> ProfileUnavailable:
+    text = f"{item.get('error', '')} {item.get('errorDescription', '')}".lower()
+    if "private" in text:
+        return ProfileUnavailable("private", "This profile is private. Only public profiles can be included.")
+    if any(s in text for s in ("not_found", "not found", "does not exist", "doesn't exist", "no such")):
+        return ProfileUnavailable("not_found", "No Instagram profile with this name.")
+    return ProfileUnavailable("error", "Couldn't load this profile. Will retry later.")
 
 
-def _apify_post(item: dict) -> FetchedPost | None:
-    sc = _first(item, "shortCode", "shortcode")
-    ts = _first(item, "timestamp", "takenAt")
-    if not sc or not ts:
-        return None
-    try:
-        taken = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if taken.tzinfo is None:
-        taken = taken.replace(tzinfo=timezone.utc)
-    kind = str(item.get("type") or "Image")
-    return FetchedPost(
-        shortcode=sc, taken_at=taken, caption=item.get("caption") or "",
-        likes=max(int(item.get("likesCount") or 0), 0),  # -1 when the creator hides likes
-        comments=max(int(item.get("commentsCount") or 0), 0),
-        typename=TYPENAMES.get(kind, kind), is_video=kind == "Video" or item.get("productType") == "clips",
-        image_bytes=_download(_first(item, "displayUrl", "thumbnailUrl")),
-        accessibility=item.get("alt") or "", url=item.get("url") or f"https://www.instagram.com/p/{sc}/",
-    )
-
-
-def _apify_details(usernames: list[str]) -> dict[str, dict]:
-    """Profile details (name, picture, private flag); saves the profile pictures."""
-    items = _apify_run(config.APIFY_POSTS_ACTOR, {
+def _apify_request(usernames: list[str], since: datetime | None) -> list[dict]:
+    body = {
         "directUrls": [f"https://www.instagram.com/{u}/" for u in usernames],
-        "resultsType": "details", "resultsLimit": 1,
-    })
-    out = {}
-    for it in items:
-        u = _owner(it)
-        if u not in usernames:
-            continue
-        out[u] = it
-        if not it.get("error"):
-            data = _download(_first(it, "profilePicUrlHD", "profilePicUrl"))
-            if data:
-                _save_image(u, "_avatar", data)
-    return out
-
-
-def apify_fetch_many(usernames: list[str]) -> dict[str, tuple[str, list[FetchedPost]] | ProfileUnavailable]:
+        "resultsType": config.APIFY_RESULTS_TYPE,
+        "resultsLimit": config.POSTS_PER_CREATOR,
+        "addParentData": False,
+    }
+    if since:
+        body["onlyPostsNewerThan"] = since.date().isoformat()
     try:
-        items = _apify_run(config.APIFY_POSTS_ACTOR, {
-            "directUrls": [f"https://www.instagram.com/{u}/" for u in usernames],
-            "resultsType": "posts",
-            "resultsLimit": config.POSTS_PER_CREATOR,
-            "onlyPostsNewerThan": f"{config.MAX_POST_AGE_DAYS} days",
-        })
-    except ApifyError as e:
-        log.warning("%s", e)
-        raise RateLimited(str(e))  # the worker pauses and retries later
+        r = requests.post(APIFY_URL.format(actor=config.APIFY_ACTOR.replace("/", "~")),
+                          params={"format": "json", "clean": "true", "timeout": 280}, json=body, timeout=320,
+                          headers={"Authorization": f"Bearer {config.APIFY_TOKEN}"})
+    except requests.RequestException as e:
+        raise RuntimeError(f"Apify connection error: {type(e).__name__}") from e
+    if r.status_code == 429:
+        raise RateLimited("Apify asked us to slow down")
+    if r.status_code in (402, 403) and any(s in r.text.lower() for s in ("limit", "usage", "credit", "plan")):
+        raise CollectionPaused("Apify's monthly credit is used up.")
+    if r.status_code == 401:
+        raise RuntimeError("Apify rejected APIFY_TOKEN")
+    if r.status_code == 408:
+        raise RuntimeError("Apify run took longer than 5 minutes; lower APIFY_BATCH")
+    if not r.ok:
+        raise RuntimeError(f"Apify error {r.status_code}: {r.text[:300]}")
+    items = r.json()
+    return items if isinstance(items, list) else []
+
+
+def apify_fetch_many(usernames: list[str], since: datetime | None = None
+                     ) -> dict[str, tuple[str | None, list[FetchedPost]] | ProfileUnavailable]:
+    """One Apify run for several profiles. Per username: (full name or None, posts) or ProfileUnavailable.
+
+    `since`: only posts newer than this are requested (refreshes then pay only for new posts).
+    """
+    if not config.APIFY_TOKEN:
+        raise RuntimeError("SCRAPER_MODE=apify needs APIFY_TOKEN")
+    items = _apify_request(usernames, since)
+    add_usage(len(items))
+    wanted = set(usernames)
     cutoff = datetime.now(timezone.utc) - timedelta(days=config.MAX_POST_AGE_DAYS)
-    posts: dict[str, list[FetchedPost]] = {u: [] for u in usernames}
-    names: dict[str, str] = {}
+    names: dict[str, str | None] = {}
+    raw: dict[str, list[dict]] = {u: [] for u in usernames}
     errors: dict[str, ProfileUnavailable] = {}
+    avatars: dict[str, str] = {}
+
     for it in items:
-        u = _owner(it)
-        if u not in posts:
+        u = _username_of(it)
+        if u not in wanted:
             continue
-        if it.get("error"):
+        if it.get("error") or it.get("errorDescription"):
+            if "no_items" in str(it.get("error")).lower():  # nothing new since the last fetch
+                continue
             errors[u] = _apify_error(it)
             continue
-        names[u] = names.get(u) or it.get("ownerFullName") or ""
-        p = _apify_post(it)
-        if p and p.taken_at >= cutoff and len(posts[u]) < config.POSTS_PER_CREATOR:  # pinned posts can be old
-            posts[u].append(p)
-    # Profile pictures, and why a profile gave nothing, come from a second (cheap) run.
-    need = [u for u in usernames if u not in errors and (not has_avatar(u) or not posts[u])]
-    details = {}
-    if need:
-        try:
-            details = _apify_details(need)
-        except (ApifyError, RateLimited) as e:
-            log.warning("profile details failed: %s", e)
-    out = {}
-    for u in usernames:
-        d = details.get(u, {})
-        if u in errors and not posts[u]:
-            out[u] = errors[u]
-        elif d.get("error") and not posts[u]:
-            out[u] = _apify_error(d)
-        elif d.get("private") and not posts[u]:
-            out[u] = ProfileUnavailable("private", "This profile is private. Only public profiles can be included.")
-        else:  # a public profile without recent posts is fine: it just has nothing to print
-            out[u] = (d.get("fullName") or names.get(u) or u, posts[u])
+        if "latestPosts" in it or "followersCount" in it:  # a profile ("details" mode)
+            names[u] = it.get("fullName") or None
+            if it.get("profilePicUrlHD") or it.get("profilePicUrl"):
+                avatars[u] = it.get("profilePicUrlHD") or it.get("profilePicUrl")
+            if it.get("private") and not it.get("latestPosts"):
+                errors[u] = ProfileUnavailable("private", "This profile is private. Only public profiles can be included.")
+            raw[u] += it.get("latestPosts") or []
+        else:  # a post ("posts" mode)
+            names.setdefault(u, it.get("ownerFullName") or None)
+            raw[u].append(it)
+
+    out: dict[str, tuple[str | None, list[FetchedPost]] | ProfileUnavailable] = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for u in usernames:
+            if u in errors and not raw[u]:
+                out[u] = errors[u]
+                continue
+            posts = []
+            for p in raw[u]:
+                if not p.get("shortCode") or not p.get("timestamp"):
+                    continue
+                taken = _dt(p["timestamp"])
+                if taken < cutoff or (since and taken < since - timedelta(days=1)):
+                    continue  # also skips old pinned posts
+                posts.append((taken, p))
+            posts.sort(key=lambda x: x[0], reverse=True)
+            posts = posts[:config.POSTS_PER_CREATOR]
+            images = list(pool.map(lambda x: _download(x[1].get("displayUrl")), posts))
+            out[u] = (names.get(u), [FetchedPost(
+                shortcode=p["shortCode"], taken_at=taken, caption=p.get("caption") or "",
+                likes=max(int(p.get("likesCount") or 0), 0), comments=max(int(p.get("commentsCount") or 0), 0),
+                typename=TYPENAMES.get(p.get("type"), str(p.get("type") or "")), is_video=p.get("type") == "Video",
+                image_bytes=img, accessibility=p.get("alt") or "",
+                url=p.get("url") or f"https://www.instagram.com/p/{p['shortCode']}/",
+            ) for (taken, p), img in zip(posts, images)])
+            pic = avatars.get(u) or next((x.get("ownerProfilePicUrl") for _, x in posts if x.get("ownerProfilePicUrl")), None)
+            if pic:
+                _save_image(u, "_avatar", _download(pic))
     return out
 
 
@@ -407,22 +404,34 @@ def following(username: str) -> list[dict]:
         return demo_following(username)
     if not (config.APIFY_TOKEN and config.APIFY_FOLLOWING_ACTOR):
         raise FollowingUnavailable("Loading the accounts you follow is not switched on.")
+    left = apify_budget_left()
+    if left is not None and left <= 0:
+        raise FollowingUnavailable("We couldn't load the accounts you follow right now. Please try again later.")
     payload = json.loads(config.APIFY_FOLLOWING_INPUT.replace("{username}", username))
     try:
-        items = _apify_run(config.APIFY_FOLLOWING_ACTOR, payload)
-    except (ApifyError, RateLimited) as e:
-        log.warning("following lookup failed: %s", e)
+        r = requests.post(APIFY_URL.format(actor=config.APIFY_FOLLOWING_ACTOR.replace("/", "~")),
+                          params={"format": "json", "clean": "true", "timeout": 280}, json=payload, timeout=320,
+                          headers={"Authorization": f"Bearer {config.APIFY_TOKEN}"})
+        items = r.json() if r.ok else None
+    except (requests.RequestException, ValueError) as e:
+        log.warning("following lookup failed: %s", type(e).__name__)
+        items = None
+    if not isinstance(items, list):
+        if items is None and "r" in locals():
+            log.warning("following lookup: Apify answered %s: %s", r.status_code, r.text[:300])
         raise FollowingUnavailable("We couldn't load the accounts you follow right now. Please try again later.")
+    add_usage(len(items))  # counts against APIFY_MONTHLY_POST_LIMIT like posts do
     out, seen = [], set()
     for it in items:
-        if it.get("error"):
+        if not isinstance(it, dict) or it.get("error"):
             continue
-        u = str(_first(it, "username", "userName", "user_name", default="")).lower().lstrip("@")
+        u = str(next((it[k] for k in ("username", "userName", "user_name") if it.get(k)), "")).lower().lstrip("@")
         if not USERNAME_RE.match(u) or u == username or u in seen:
             continue
         seen.add(u)
-        out.append({"username": u, "full_name": str(_first(it, "full_name", "fullName", "name", default="")),
-                    "is_private": bool(_first(it, "is_private", "isPrivate", "private", default=False))})
+        name = next((it[k] for k in ("full_name", "fullName", "name") if it.get(k)), "")
+        private = next((it[k] for k in ("is_private", "isPrivate", "private") if k in it), False)
+        out.append({"username": u, "full_name": str(name), "is_private": bool(private)})
     if not out:
         raise FollowingUnavailable("We found no accounts. Is your profile public?")
     return out

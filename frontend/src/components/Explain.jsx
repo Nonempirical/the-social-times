@@ -81,7 +81,7 @@ export function LeftOut({ doc }) {
             {doc.left_out.map((p) => (
               <li key={p.shortcode}>
                 <div className="left-out">
-                  {p.image_file ? <img src={`/media/${p.image_file}`} alt={p.description || ''} loading="lazy" /> : <div className="noimg">Aa</div>}
+                  {p.image_url ? <img src={p.image_url} alt={p.description || ''} loading="lazy" /> : <div className="noimg">Aa</div>}
                   <div className="caption">{p.caption || <em className="muted">{t('(no caption)')}</em>}</div>
                 </div>
                 <Why post={p} doc={doc} />

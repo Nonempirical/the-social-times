@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS issues (
     trigger TEXT,
     details TEXT
 );
+CREATE TABLE IF NOT EXISTS usage (
+    month TEXT PRIMARY KEY,  -- e.g. 2026-12
+    results INTEGER DEFAULT 0  -- results billed by the scraping service
+);
 """
 
 _local = threading.local()
@@ -148,6 +152,22 @@ def init_db():
         # one-off: profiles cut short by the old pinned-post bug are loaded again
         c.execute("UPDATE creators SET status='queued', last_fetched_at=NULL WHERE source='instagram' AND post_count<6")
         c.execute("PRAGMA user_version=1")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 2:
+        # two issues printed at the same moment could get the same number: renumber, then forbid it
+        for m in c.execute("SELECT magazine_id FROM issues GROUP BY magazine_id, number HAVING COUNT(*) > 1").fetchall():
+            for n, (iid,) in enumerate(c.execute("SELECT id FROM issues WHERE magazine_id=? ORDER BY id", (m[0],)).fetchall(), 1):
+                c.execute("UPDATE issues SET number=? WHERE id=?", (n, iid))
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS issues_number ON issues(magazine_id, number)")
+        c.execute("PRAGMA user_version=2")
+
+
+def backup(dest) -> None:
+    """A consistent copy of the database while it is in use."""
+    out = sqlite3.connect(dest)
+    try:
+        conn().backup(out)
+    finally:
+        out.close()
 
 
 def q(sql: str, params=()) -> list[dict]:

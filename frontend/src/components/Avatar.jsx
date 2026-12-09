@@ -1,4 +1,5 @@
-// Profile picture cached by the fetcher; hidden while there is none yet.
-export default function Avatar({ username }) {
-  return <img className="ava" src={`/media/${username}/_avatar.jpg`} alt="" onError={(e) => { e.target.style.display = 'none' }} />
+// Profile picture cached by the fetcher (a signed link from the API); nothing while there is none yet.
+export default function Avatar({ src }) {
+  if (!src) return null
+  return <img className="ava" src={src} alt="" onError={(e) => { e.target.style.display = 'none' }} />
 }

@@ -1,26 +1,41 @@
+import hmac
 import json
 import logging
 import re
 import shutil
+import threading
 import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, issues, pdf, scraper
+from . import config, issues, links, pdf, scraper
 from .db import ex, init_db, jload, now_iso, q, q1
 from .ranking import DEFAULT_PREFS, merged_prefs, rank_magazine, slots_for
-from .worker import worker
+from .worker import BACKUP_DIR, make_backup, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
+def check_config():
+    """Refuse to start in setups that would expose real people's posts or can't collect anything."""
+    if config.SCRAPER_MODE not in ("demo", "instaloader", "apify"):
+        raise RuntimeError(f"SCRAPER_MODE must be demo, instaloader or apify (got {config.SCRAPER_MODE!r})")
+    if config.SCRAPER_MODE != "demo" and not config.PARTICIPANT_CODES and not config.ALLOW_OPEN_LOGIN:
+        raise RuntimeError("With real Instagram data, set PARTICIPANT_CODES (or ALLOW_OPEN_LOGIN=true for a private test).")
+    if config.SCRAPER_MODE == "apify" and not config.APIFY_TOKEN:
+        raise RuntimeError("SCRAPER_MODE=apify needs APIFY_TOKEN")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_config()
     init_db()
     worker.start()
     yield
@@ -29,9 +44,20 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="The Social Times", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
-app.mount("/media", StaticFiles(directory=config.MEDIA_DIR), name="media")
 
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{2,20}$")
+
+
+# --------------------------------------------------------------- media ----
+@app.get("/media/{path:path}", include_in_schema=False)
+def media(path: str, e: str = "", s: str = ""):
+    """Cached pictures, only through signed links handed out to logged-in participants."""
+    if not links.valid("/media/" + quote(path), e, s):
+        raise HTTPException(401, "This link has expired. Reload the page.")
+    f = (config.MEDIA_DIR / path).resolve()
+    if config.MEDIA_DIR not in f.parents or not f.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(f, headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ---------------------------------------------------------------- auth ----
@@ -46,13 +72,32 @@ class LoginIn(BaseModel):
     code: str
 
 
+_failed_logins: dict[str, deque] = defaultdict(deque)
+_login_lock = threading.Lock()
+# wrong codes per IP address and window (seconds); generous, as a study room may share one address
+LOGIN_TRIES, LOGIN_WINDOW = 30, 15 * 60
+
+
+def _login_failed(ip: str, status: int, msg: str):
+    with _login_lock:
+        _failed_logins[ip].append(time.time())
+    raise HTTPException(status, msg)
+
+
 @app.post("/api/login")
-def login(body: LoginIn):
+def login(body: LoginIn, request: Request):
+    ip = request.client.host if request.client else "?"
+    with _login_lock:
+        tries = _failed_logins[ip]
+        while tries and tries[0] < time.time() - LOGIN_WINDOW:
+            tries.popleft()
+        if len(tries) >= LOGIN_TRIES:
+            raise HTTPException(429, "Too many wrong codes. Please wait 15 minutes and try again.")
     code = body.code.strip().upper()
     if not CODE_RE.match(code):
-        raise HTTPException(400, "Participant codes are 2-20 letters or digits, e.g. P07.")
+        _login_failed(ip, 400, "Participant codes are 2-20 letters or digits, e.g. P07.")
     if config.PARTICIPANT_CODES and code not in config.PARTICIPANT_CODES and code not in config.TEST_CODES:
-        raise HTTPException(403, "Unknown participant code.")
+        _login_failed(ip, 403, "Unknown participant code.")
     u = q1("SELECT * FROM users WHERE code=?", (code,))
     if u and code in config.TEST_CODES:  # every test starts from scratch
         _wipe_user(u)
@@ -109,6 +154,15 @@ def update_me(body: MeIn, u=Depends(current_user)):
     return user_public(q1("SELECT * FROM users WHERE id=?", (u["id"],)))
 
 
+@app.delete("/api/me")
+def delete_me(u=Depends(current_user)):
+    """Deletes the participant: settings, magazines, creators chosen and every printed issue.
+    Posts in the shared cache stay until no one follows the creator and they get old."""
+    _wipe_user(u)
+    logging.getLogger("api").info("participant %s deleted their data", u["code"])
+    return {"ok": True}
+
+
 # ----------------------------------------------------------- magazines ----
 def own_magazine(mag_id: int, u: dict) -> dict:
     m = q1("SELECT * FROM magazines WHERE id=? AND user_id=?", (mag_id, u["id"]))
@@ -118,7 +172,7 @@ def own_magazine(mag_id: int, u: dict) -> dict:
 
 
 def magazine_public(m: dict, full: bool = False) -> dict:
-    last = q1("SELECT * FROM issues WHERE magazine_id=? ORDER BY id DESC LIMIT 1", (m["id"],))
+    last = q1("SELECT * FROM issues WHERE magazine_id=? AND pdf_file IS NOT NULL ORDER BY id DESC LIMIT 1", (m["id"],))
     out = {
         "id": m["id"], "title": m["title"], "interval": m["interval"], "page_limit": m["page_limit"],
         "orientation": m.get("orientation") or "portrait",
@@ -138,11 +192,26 @@ def magazine_public(m: dict, full: bool = False) -> dict:
         out["scoring"] = issues.scoring_left(m)
         out["following_lookup"] = config.FOLLOWING_LOOKUP
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
+        previews = latest_pictures([s["username"] for s in subs])
         out["subscriptions"] = [{
             "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "rank": s["rank"],
             "group_id": s["group_id"], "content_types": jload(s["content_types"], None), "status": s["status"] or "queued",
             "error": s["error"] or "", "post_count": s["post_count"] or 0, "last_fetched_at": s["last_fetched_at"],
+            "avatar_url": links.avatar_url(s["username"]), "preview_url": previews.get(s["username"]),
         } for s in subs]
+    return out
+
+
+def latest_pictures(usernames: list[str]) -> dict[str, str]:
+    """Signed link to each creator's newest picture, so participants can check they added the right person."""
+    if not usernames:
+        return {}
+    rows = q(f"SELECT username, image_file, shortcode FROM posts WHERE image_file IS NOT NULL"
+             f" AND username IN ({','.join('?' * len(usernames))}) ORDER BY taken_at DESC", usernames)
+    out = {}
+    for r in rows:
+        if r["username"] not in out and (config.SCRAPER_MODE == "demo") == r["shortcode"].startswith("demo_"):
+            out[r["username"]] = links.media_url(r["image_file"])
     return out
 
 
@@ -211,6 +280,33 @@ def add_subscription(mag_id: int, body: SubIn, u=Depends(current_user)):
        (mag_id, username, body.rank, now_iso()))
     worker.enqueue(username, front=True)  # start fetching right away
     return magazine_public(own_magazine(mag_id, u), full=True)
+
+
+@app.get("/api/magazines/{mag_id}/suggestions")
+def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depends(current_user)):
+    """Creators already loaded for the app that match what the participant is typing. Free: nothing is
+    fetched. Only creators followed by SUGGEST_MIN_FOLLOWERS or more participants are suggested."""
+    own_magazine(mag_id, u)
+    term = q_.strip().lstrip("@").casefold()
+    if len(term) < 2 or "/" in term:
+        return []
+    source = "demo" if config.SCRAPER_MODE == "demo" else "instagram"
+    rows = q("SELECT c.username, c.full_name, c.post_count, COUNT(DISTINCT m.user_id) AS followers FROM creators c"
+             " JOIN subscriptions s USING(username) JOIN magazines m ON m.id = s.magazine_id"
+             " WHERE c.status='ready' AND c.source=? AND c.username NOT IN"
+             " (SELECT username FROM subscriptions WHERE magazine_id=?)"
+             " GROUP BY c.username HAVING followers >= ?", (source, mag_id, config.SUGGEST_MIN_FOLLOWERS))
+    hits = []
+    for r in rows:
+        name = (r["full_name"] or "").casefold()
+        if r["username"].startswith(term) or any(w.startswith(term) for w in name.split()):
+            hits.append((0, -r["followers"], r))
+        elif term in r["username"] or term in name:
+            hits.append((1, -r["followers"], r))
+    hits = [r for *_, r in sorted(hits, key=lambda h: (h[0], h[1], h[2]["username"]))[:6]]
+    previews = latest_pictures([r["username"] for r in hits])
+    return [{"username": r["username"], "full_name": r["full_name"] or "", "post_count": r["post_count"] or 0,
+             "avatar_url": links.avatar_url(r["username"]), "preview_url": previews.get(r["username"])} for r in hits]
 
 
 class BulkSubIn(BaseModel):
@@ -390,8 +486,13 @@ def page_preview(mag_id: int, body: PageIn, u=Depends(current_user)):
     return {"html": pdf.preview_html(*args), "pages": args[0]["page_limit"], "title": args[0]["title"],
             "landscape": args[0].get("orientation") == "landscape",
             "weights": r.get("weights", {}), "prompt_pending": prompt_pending,
-            "posts": [{k: p.get(k) for k in EXPLAIN} for p in r["selected"]],
-            "left_out": [{k: p.get(k) for k in EXPLAIN} for p in r["posts"] if not p["selected"]]}
+            "posts": [_explain(p) for p in r["selected"]],
+            "left_out": [_explain(p) for p in r["posts"] if not p["selected"]]}
+
+
+def _explain(p: dict) -> dict:
+    return {k: p.get(k) for k in EXPLAIN} | {"image_url": links.media_url(p.get("image_file")),
+                                               "avatar_url": links.avatar_url(p["username"])}
 
 
 @app.post("/api/magazines/{mag_id}/page.pdf")
@@ -411,23 +512,25 @@ def create_issue(mag_id: int, u=Depends(current_user)):
 @app.get("/api/issues")
 def list_issues(u=Depends(current_user)):
     rows = q("SELECT i.* FROM issues i JOIN magazines m ON m.id=i.magazine_id WHERE m.user_id=?"
-             " ORDER BY i.id DESC LIMIT 60", (u["id"],))
+             " AND i.pdf_file IS NOT NULL ORDER BY i.id DESC LIMIT 60", (u["id"],))
     return [issues.issue_public(i) for i in rows]
 
 
-def _issue_file(issue_id: int, x_participant: str, field: str):
-    code = x_participant.strip().upper()
-    i = q1("SELECT i.* FROM issues i JOIN magazines m ON m.id=i.magazine_id JOIN users u ON u.id=m.user_id"
-           " WHERE i.id=? AND u.code=?", (issue_id, code))
+def _issue_file(issue_id: int, x_participant: str, field: str, request: Request | None = None):
+    """The participant's own issue: by X-Participant header, or by a signed link (issue_public hands those out)."""
+    if request is not None and links.valid(request.url.path, request.query_params.get("e"), request.query_params.get("s")):
+        i = q1("SELECT * FROM issues WHERE id=? AND pdf_file IS NOT NULL", (issue_id,))
+    else:
+        i = q1("SELECT i.* FROM issues i JOIN magazines m ON m.id=i.magazine_id JOIN users u ON u.id=m.user_id"
+               " WHERE i.id=? AND u.code=? AND i.pdf_file IS NOT NULL", (issue_id, x_participant.strip().upper()))
     if not i:
         raise HTTPException(404, "Issue not found")
     return i, config.ISSUE_DIR / i[field]
 
 
 @app.get("/api/issues/{issue_id}/pdf")
-def issue_pdf(issue_id: int, p: str = "", x_participant: str = Header(default="")):
-    # ?p=CODE lets a plain <a href> download work without custom headers
-    i, path = _issue_file(issue_id, x_participant or p, "pdf_file")
+def issue_pdf(issue_id: int, request: Request, x_participant: str = Header(default="")):
+    i, path = _issue_file(issue_id, x_participant, "pdf_file", request)
     mag = q1("SELECT title FROM magazines WHERE id=?", (i["magazine_id"],))
     name = re.sub(r"[^A-Za-z0-9]+", "_", mag["title"]).strip("_") + f"_No{i['number']}.pdf"
     return FileResponse(path, media_type="application/pdf", filename=name)
@@ -446,24 +549,38 @@ def issue_page(issue_id: int, x_participant: str = Header(default="")):
 
 
 @app.get("/api/issues/{issue_id}/thumb")
-def issue_thumb(issue_id: int, p: str = "", x_participant: str = Header(default="")):
-    _, path = _issue_file(issue_id, x_participant or p, "thumb_file")
-    return FileResponse(path, media_type="image/png")
+def issue_thumb(issue_id: int, request: Request, x_participant: str = Header(default="")):
+    _, path = _issue_file(issue_id, x_participant, "thumb_file", request)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ------------------------------------------------------------- status ----
 @app.get("/api/status")
 def status():
+    """Also the health check of the hosting platform."""
     return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_provider": config.LLM_PROVIDER,
             "llm_model": config.CHAT_MODEL if config.USE_CHAT_API else config.LLM_MODEL,
             "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status()}
 
 
-@app.get("/api/admin/export")
-def admin_export(key: str = ""):
+def admin(x_admin_key: str = Header(default=""), key: str = ""):
+    """ADMIN_KEY in the X-Admin-Key header (preferred: it doesn't end up in logs) or ?key=."""
+    given = x_admin_key or key
+    if not config.ADMIN_KEY or not hmac.compare_digest(given.encode(), config.ADMIN_KEY.encode()):
+        raise HTTPException(403, "Set ADMIN_KEY in .env and send it in the X-Admin-Key header.")
+
+
+@app.get("/api/admin/backup", dependencies=[Depends(admin)])
+def admin_backup():
+    """The newest nightly copy of the database (made now if there is none yet)."""
+    files = sorted(BACKUP_DIR.glob("social_times-*.db"))
+    f = files[-1] if files else make_backup()
+    return FileResponse(f, media_type="application/vnd.sqlite3", filename=f.name)
+
+
+@app.get("/api/admin/export", dependencies=[Depends(admin)])
+def admin_export():
     """Study export: every participant's preferences ("model") and issue log."""
-    if not config.ADMIN_KEY or key != config.ADMIN_KEY:
-        raise HTTPException(403, "Set ADMIN_KEY in .env and pass ?key=...")
     out = []
     for u in q("SELECT * FROM users ORDER BY code"):
         mags = []

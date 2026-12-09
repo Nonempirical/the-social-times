@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, fmtDate, withCode } from '../api.js'
+import { api, fmtDate } from '../api.js'
 import { IssueViewer } from '../components/Viewer.jsx'
 import { useUser } from '../App.jsx'
 import { t } from '../i18n.js'
@@ -44,7 +44,7 @@ export default function Dashboard() {
         {issues?.map((i) => (
           <button key={i.id} className="issue" onClick={() => setReading(i)}>
             <div className="thumb">
-              <img src={withCode(i.thumb_url)} alt={t('{title} issue {n}, first page', { title: i.magazine_title, n: i.number })} loading="lazy" />
+              <img src={i.thumb_url} alt={t('{title} issue {n}, first page', { title: i.magazine_title, n: i.number })} loading="lazy" />
             </div>
             <div className="strong">{i.magazine_title}</div>
             <div className="small muted">{t('No. {n}', { n: i.number })} · {fmtDate(i.created_at)}</div>

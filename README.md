@@ -8,7 +8,7 @@ or on a daily / weekly / monthly schedule.
 ```
 React (Vite) ──/api──▶ FastAPI ──▶ SQLite (users, magazines, post cache, issues)
                          │
-                         ├─ background worker ─▶ Instaloader or Apify (public profiles, shared queue)
+                         ├─ background worker ─▶ Apify (hosted scraper) or Instaloader (public profiles)
                          ├─ OpenAI / Groq / Claude ─▶ post labels + relevance to the participant's description
                          └─ Playwright/Chromium ─▶ HTML print template ─▶ PDF + thumbnail
 ```
@@ -26,8 +26,9 @@ The first run creates `.env` from `.env.example`, installs everything (including
 Chromium) and builds the frontend. Later runs start in a few seconds.
 
 * `SCRAPER_MODE=demo` (default in `.env.example`) generates sample posts for any username, so you
-  can try the whole flow offline. Set `SCRAPER_MODE=instaloader` or `SCRAPER_MODE=apify` (with
-  `APIFY_TOKEN`) for real public Instagram profiles.
+  can try the whole flow offline. For real public Instagram profiles set `SCRAPER_MODE=apify`
+  (recommended, see [Collecting posts with Apify](#collecting-posts-with-apify)) or `instaloader`.
+  Real data also needs `PARTICIPANT_CODES`, otherwise the server refuses to start.
 * Put an OpenAI key in `OPENAI_API_KEY` to switch on AI labelling and relevance, or a free Groq key
   in `GROQ_API_KEY` (https://console.groq.com/keys), or an Anthropic key in `ANTHROPIC_API_KEY`.
   Without a key the app falls back to keyword matching and tells the participant so.
@@ -44,7 +45,26 @@ Chromium) and builds the frontend. Later runs start in a few seconds.
 
 Nothing in the code is machine-specific; everything is in `.env`.
 
-**Docker (recommended)**
+The app needs a server that keeps running (a background worker fetches posts and prints scheduled
+issues), a disk that survives restarts (database, pictures, PDFs) and Chromium (for PDFs).
+Serverless platforms such as Vercel don't offer these. Railway, Render, Fly.io or any VPS do.
+
+**Railway (recommended: deploys from GitHub on every push)**
+
+1. On https://railway.com create a project → *Deploy from GitHub repo* → pick this repository.
+   Railway finds `railway.json` and builds the `Dockerfile`.
+2. In the service: *Settings → Volumes → Add volume*, mount path `/data`. Without a volume every
+   deploy starts with an empty database.
+3. *Variables*: add at least `SCRAPER_MODE=apify`, `APIFY_TOKEN`, `PARTICIPANT_CODES`, `ADMIN_KEY`,
+   and `GROQ_API_KEY` or `ANTHROPIC_API_KEY`. The rest of `.env.example` is optional.
+4. *Settings → Networking → Generate domain* (or add your own). HTTPS is included.
+
+The health check is `/api/status`. Every push to the connected branch deploys again; the data in
+the volume stays. The app makes a database copy every night in `/data/backups` (the last 7 are
+kept); download the newest with
+`curl -H "X-Admin-Key: …" https://your-app/api/admin/backup -o backup.db`.
+
+**Docker on your own server**
 
 ```bash
 cp .env.example .env      # set SCRAPER_MODE, ANTHROPIC_API_KEY, PARTICIPANT_CODES, ADMIN_KEY
@@ -59,22 +79,54 @@ running with systemd or `tmux`. Back up `backend/data/` (or your `DATA_DIR`).
 
 ## How the pieces work
 
+### Collecting posts with Apify
+Participants never need Instagram themselves: the server collects the public posts of the creators
+they choose. Instagram quickly blocks requests that come straight from a server, so the
+recommended mode uses [Apify](https://apify.com)'s Instagram scraper, which runs on Apify's own
+servers and proxies.
+
+1. Create a free Apify account (no credit card; $5 of usage every month).
+2. Copy the API token from *Settings → API & Integrations* into `APIFY_TOKEN`, set `SCRAPER_MODE=apify`.
+3. Choose a limit: `APIFY_MONTHLY_POST_LIMIT` counts billed results and pauses collection when it
+   is reached. Already loaded posts keep printing, and creators show "collection paused".
+
+Cost: about $1.50–2.70 per 1,000 posts (check the Actor's pricing tab). Each creator is fetched
+once for all participants who follow them, and refreshes only ask for posts newer than the last
+fetch. Up to `APIFY_BATCH` profiles go into one Apify run.
+
+`APIFY_RESULTS_TYPE=details` asks for one result per profile (its latest ~12 posts and its profile
+picture) instead of one per post. Try it once and compare the cost in the Apify console: if it is
+billed as one result, it is about 10× cheaper.
+
+**A one-off study session within the free plan** (e.g. 20 participants × 15 creators, one issue each):
+
+```
+SCRAPER_MODE=apify
+POSTS_PER_CREATOR=4           # the default
+REFRESH_HOURS=720            # don't fetch anyone again
+AUTO_ISSUE=false             # participants print once, by hand
+APIFY_MONTHLY_POST_LIMIT=2500
+```
+
+Add the creators a few hours before the session, so everything has loaded when participants arrive.
+
 ### Scraping (`backend/app/scraper.py`, `worker.py`)
+* Apify: see above.
 * Instaloader, anonymous by default. Optional throwaway account: run
   `instaloader --login THROWAWAY_USER` once on the server and set `IG_SESSION_USER` (and
   `IG_SESSION_FILE` if the session file isn't in the default place).
+* Finding creators costs nothing extra: while a participant types, the field suggests creators
+  that are already loaded (no Instagram search). To keep one person's family accounts private,
+  only creators followed by at least `SUGGEST_MIN_FOLLOWERS` participants (default 2) are
+  suggested. Once a newly added creator has loaded, the editor shows their name and latest post
+  and asks "Is this the right person?", with a one-click remove.
 * As soon as a participant adds a creator, the creator is put at the front of one shared queue.
   Profiles are fetched one at a time with a random 20–45 s pause; after a rate-limit answer
   the whole queue pauses for 30 minutes and retries by itself.
 * Posts are cached per creator and shared between participants, so 40 participants × 10
   creators is usually far fewer than 400 profiles. Stale creators are refreshed every 12 h.
-* Private or unknown profiles are shown as such in the UI. Only the last 40 days / 24 posts
+* Private or unknown profiles are shown as such in the UI. Only the last 40 days / 4 posts (`POSTS_PER_CREATOR`)
   are kept per creator.
-* `SCRAPER_MODE=apify` fetches the same public data through Apify's hosted
-  [Instagram Scraper](https://apify.com/apify/instagram-scraper) instead, so no account or IP of
-  ours gets blocked. Up to `APIFY_BATCH` creators go into one run, without the polite pause; a
-  second small run fetches profile pictures and tells private profiles apart. The token stays on
-  the server. If Apify fails or runs out of credit, the queue pauses like after a rate limit.
 
 ### "Pick from the accounts you follow" (`scraper.following`, `POST /api/magazines/{id}/following`)
 * Optional, next to adding creators by hand. A participant whose own profile is public types their
@@ -82,7 +134,8 @@ running with systemd or `tmux`. Back up `backend/data/` (or your `DATA_DIR`).
   the ones they want; private accounts are counted but can't be picked.
 * No Instagram login, no password or session of the participant's. GDPR: the list is sent to the
   participant's browser and never written to the database; only the accounts they add become
-  subscriptions. One lookup per participant per minute, because each costs Apify credit.
+  subscriptions. One lookup per participant per minute; each result counts against
+  `APIFY_MONTHLY_POST_LIMIT` like posts do.
 * Following-list Actors are made by the community and differ in input. Pick one that needs no
   cookies, then set `APIFY_FOLLOWING_INPUT` to its input with `{username}` in place of the name.
   The answer is read leniently (`username`, `full_name`/`fullName`, `is_private`/`isPrivate`).
@@ -126,20 +179,33 @@ and sponsored posts. The last two are off by default.
 ### PDF (`backend/app/pdf.py`)
 Slot-based layout so the page limit always holds: page 1 = masthead + top story + 4 posts,
 every further page = 6 posts (2 pages ≈ 11 posts). Posts fill the slots in score order,
-captions are trimmed word-by-word in the browser until they fit. The participant's text size
+and a caption that fits its box is printed exactly as posted. Only a caption that is too long
+is first cleaned up (`clean_caption`): hashtag-only lines and trailing hashtags, "link in bio"
+sentences, spacer lines (". . .") and empty lines are removed, and rows of more than 3 emoji are
+cut to 3 (the words themselves and @mentions are never changed). If it still doesn't fit, it is
+trimmed word by word with "…". The AI always reads the full caption. The participant's text size
 and typography (Account settings) are used in the print. Chromium renders the PDF and a PNG
 thumbnail of page 1 for the dashboard.
 
 ## For the study
 
-* `PARTICIPANT_CODES=P01,P02,…` restricts who can log in (empty = any code).
+* `PARTICIPANT_CODES=P01,P02,…` restricts who can log in. It is required with real Instagram data
+  (`ALLOW_OPEN_LOGIN=true` overrides this for a private test). Prefer codes that are hard to
+  guess; after 30 wrong codes from one address in 15 minutes, logins from it wait 15 minutes.
 * `TEST_CODES=TEST1,TEST2,TEST3` are test accounts for trying the flow back to back: logging in with
   one deletes everything it had (magazines, creators, issues and their files) and starts with an empty
-  magazine; Settings also has a "Clear test account" button. Scraped posts stay cached, so a new test
-  doesn't wait for Instagram. Give each tester their own code: two people on one code wipe each other.
-* `ADMIN_KEY=…` enables `GET /api/admin/export?key=…`: every participant's preferences, creators,
-  ranks and the list of posts (with scores) in each issue, as JSON.
+  magazine; Settings also has a "Clear test account" button. They work even with `PARTICIPANT_CODES`.
+  Scraped posts stay cached, so a new test doesn't wait for Instagram. Give each tester their own
+  code: two people on one code wipe each other.
+* `ADMIN_KEY=…` enables `GET /api/admin/export` (header `X-Admin-Key: …`): every participant's
+  preferences, creators, ranks and the list of posts (with scores) in each issue, as JSON.
+  `GET /api/admin/backup` downloads the newest database copy.
 * `AUTO_ISSUE=true` makes scheduled issues by itself; "Print an issue now" always works.
+  Scheduled issues are skipped while there is nothing to print.
+* Participants can delete all their data (settings, magazines, printed issues) under Settings.
+  Posts that no issue shows are deleted once they are 3 × `MAX_POST_AGE_DAYS` old.
+* Pictures and PDF links are signed links that expire after 1–2 days, so the participant code
+  never appears in a URL and the image cache isn't public.
 
 ## API overview
 
@@ -152,17 +218,20 @@ thumbnail of page 1 for the dashboard.
 | `PUT/DELETE /api/subscriptions/{id}`, `POST …/refresh` | rank, per-creator content types |
 | `POST /api/magazines/{id}/page` | live A4 page, with the score breakdown of every candidate |
 | `POST /api/magazines/{id}/issues` | generate an issue now |
-| `GET /api/issues`, `GET /api/issues/{id}/pdf`, `…/thumb` | issue list and files |
-| `GET /api/status` | scraper mode, AI on/off, queue |
+| `GET /api/issues`, `GET /api/issues/{id}/pdf`, `…/thumb` | issue list and files (signed links) |
+| `DELETE /api/me` | delete the participant and all their data |
+| `GET /api/status` | scraper mode, AI on/off, queue, Apify usage this month (also the health check) |
+| `GET /api/admin/export`, `GET /api/admin/backup` | study export and database copy (`X-Admin-Key`) |
 
 Auth is the `X-Participant` header (participant code). This is a study prototype, not a
 secure login: run it behind HTTPS and only give codes to participants.
 
 ## Known limits
 
-* Instagram changes and rate-limits unofficial access often. Expect occasional 401/429 pauses,
-  especially without a session; the queue handles this but fetching 400 profiles takes hours, so
-  add creators a day before a session or use demo mode for walkthroughs.
+* Instagram changes and rate-limits unofficial access often. With Instaloader expect occasional
+  401/429 pauses, especially without a session; the queue handles this but fetching 400 profiles
+  takes hours, so add creators a day before a session or use demo mode for walkthroughs. Apify
+  avoids most of this but costs money per result.
 * Only Instagram is implemented; Telegram/Facebook are shown as placeholders, as in the wireframes.
 * Videos are represented by their thumbnail; carousels by their first image.
 # the-social-times

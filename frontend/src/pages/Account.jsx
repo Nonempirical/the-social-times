@@ -17,6 +17,7 @@ export default function Account() {
   const [size, setSize] = useState(user.text_size)
   const [font, setFont] = useState(user.font)
   const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
   const [magId, setMagId] = useState(null)
   const [clearing, setClearing] = useState(false)
   const nav = useNavigate()
@@ -40,6 +41,17 @@ export default function Account() {
       nav('/')
     } finally {
       setClearing(false)
+    }
+  }
+
+  const deleteAll = async () => {
+    if (!window.confirm(t('Delete all your data, including every printed issue?'))) return
+    setErr('')
+    try {
+      await api('/me', { method: 'DELETE' })
+      logout()
+    } catch (e) {
+      setErr(e.message)
     }
   }
 
@@ -96,6 +108,12 @@ export default function Account() {
               <button className="btn danger" onClick={clear} disabled={clearing}>{t('Clear test account')}</button>
             </section>
           )}
+          <section className="card">
+            <h2>{t('Your data')}</h2>
+            <p className="hint">{t('Deletes your settings, your magazines and every printed issue. This cannot be undone.')}</p>
+            {err && <p className="error" role="alert">{err}</p>}
+            <button className="btn danger" onClick={deleteAll}>{t('Delete my data')}</button>
+          </section>
         </div>
         <aside className="side">{magId && <PagePreview magId={magId} settings={{ text_size: size, font }} />}</aside>
       </div>
