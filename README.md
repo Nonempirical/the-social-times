@@ -115,6 +115,11 @@ Add the creators a few hours before the session, so everything has loaded when p
 * Instaloader, anonymous by default. Optional throwaway account: run
   `instaloader --login THROWAWAY_USER` once on the server and set `IG_SESSION_USER` (and
   `IG_SESSION_FILE` if the session file isn't in the default place).
+* Finding creators costs nothing extra: while a participant types, the field suggests creators
+  that are already loaded (no Instagram search). To keep one person's family accounts private,
+  only creators followed by at least `SUGGEST_MIN_FOLLOWERS` participants (default 2) are
+  suggested. Once a newly added creator has loaded, the editor shows their name and latest post
+  and asks "Is this the right person?", with a one-click remove.
 * As soon as a participant adds a creator, the creator is put at the front of one shared queue.
   Profiles are fetched one at a time with a random 20–45 s pause; after a rate-limit answer
   the whole queue pauses for 30 minutes and retries by itself.

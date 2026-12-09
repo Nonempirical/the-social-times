@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, fmtDate } from '../api.js'
 import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
+import CreatorInput from '../components/CreatorInput.jsx'
 import PagePreview from '../components/PagePreview.jsx'
 import SaveBar from '../components/SaveBar.jsx'
 import { IssueViewer } from '../components/Viewer.jsx'
@@ -35,6 +36,7 @@ export default function MagazineEdit() {
   const [form, setForm] = useState(null) // editable copy of title/interval/page_limit/prefs
   const saved = useRef(null)
   const [newSub, setNewSub] = useState('')
+  const [toCheck, setToCheck] = useState(() => new Set()) // creators added on this page, not yet confirmed
   const [newGroup, setNewGroup] = useState(null) // text while the "new group" field is open
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -101,17 +103,24 @@ export default function MagazineEdit() {
   }
   const undo = () => setForm(JSON.parse(saved.current))
 
-  const addSub = async (e) => {
-    e.preventDefault()
-    if (!newSub.trim()) return
+  const addSub = async (username) => {
     setErr('')
     try {
-      setMag(await api(`/magazines/${id}/subscriptions`, { method: 'POST', body: { username: newSub } }))
+      const m = await api(`/magazines/${id}/subscriptions`, { method: 'POST', body: { username } })
+      const before = new Set(mag.subscriptions.map((s) => s.username))
+      const added = m.subscriptions.find((s) => !before.has(s.username))
+      if (added) setToCheck((c) => new Set(c).add(added.username)) // ask "is this the right person?" once loaded
+      setMag(m)
       setNewSub('')
     } catch (e) {
       setErr(e.message)
     }
   }
+  const confirmed = (s) => setToCheck((c) => {
+    const n = new Set(c)
+    n.delete(s.username)
+    return n
+  })
   // runs a request and shows its error message instead of failing silently
   const attempt = async (fn) => {
     setErr('')
@@ -125,8 +134,9 @@ export default function MagazineEdit() {
     setMag(await api(`/subscriptions/${sub.id}`, { method: 'PUT', body }))
     setPreviewKey((k) => k + 1)
   })
-  const removeSub = (sub) => {
-    if (!window.confirm(t('Remove @{u} from this magazine?', { u: sub.username }))) return
+  const removeSub = (sub, ask = true) => {
+    if (ask && !window.confirm(t('Remove @{u} from this magazine?', { u: sub.username }))) return
+    confirmed(sub)
     return attempt(async () => {
       setMag(await api(`/subscriptions/${sub.id}`, { method: 'DELETE' }))
       setPreviewKey((k) => k + 1)
@@ -208,6 +218,24 @@ export default function MagazineEdit() {
           onClick={() => setOpenSub(openSub === s.id ? null : s.id)}>⋯</button>
       </div>
       {s.error && s.status !== 'ready' && <p className="hint">{tServer(s.error)}</p>}
+      {toCheck.has(s.username) && s.status === 'ready' && (
+        <div className="check-who" role="group" aria-label={t('Is this the right person?')}>
+          {s.preview_url && <img src={s.preview_url} alt={t('Latest post by @{u}', { u: s.username })} />}
+          <div>
+            <p className="strong">{t('Is this the right person?')}</p>
+            <p className="small muted">{t('{name} (@{u}), latest post shown.', { name: s.full_name || s.username, u: s.username })}</p>
+            <div className="actions">
+              <button className="btn primary" onClick={() => confirmed(s)}>{t('Yes, that’s right')}</button>
+              <button className="btn" onClick={() => removeSub(s, false)}>{t('No, remove')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {toCheck.has(s.username) && ['private', 'not_found'].includes(s.status) && (
+        <div className="actions">
+          <button className="btn" onClick={() => removeSub(s, false)}>{t('Remove')}</button>
+        </div>
+      )}
       {openSub === s.id && (
         <div className="sub-options">
           {mag.groups.length > 0 && (
@@ -277,14 +305,7 @@ export default function MagazineEdit() {
                 <button type="button" className="btn" onClick={() => setNewGroup(null)}>{t('Cancel')}</button>
               </form>
             )}
-            <form className="field" onSubmit={addSub}>
-              <label htmlFor="new-sub">{t('Add a creator (public profiles only)')}</label>
-              <div className="inline-form">
-                <input id="new-sub" value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder={t('@username or profile link')}
-                  autoCapitalize="none" autoCorrect="off" />
-                <button className="btn primary">{t('Add')}</button>
-              </div>
-            </form>
+            <CreatorInput magId={id} value={newSub} onChange={setNewSub} onAdd={addSub} />
             {[...mag.groups, { id: 0, name: t('No group') }].map((g) => {
               const subs = mag.subscriptions.filter((s) => (s.group_id || 0) === g.id)
               return (

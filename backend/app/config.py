@@ -80,7 +80,10 @@ PARTICIPANT_CODES = {c.strip().upper() for c in os.getenv("PARTICIPANT_CODES", "
 ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()  # enables /api/admin/export and /api/admin/backup
 # With real Instagram data the server refuses to start without PARTICIPANT_CODES, unless this is true.
 ALLOW_OPEN_LOGIN = _bool("ALLOW_OPEN_LOGIN", False)
-BACKUP_KEEP = int(_float("BACKUP_KEEP", 7))  # nightly database copies kept in DATA_DIR/backups
+BACKUP_KEEP = int(_float("BACKUP_KEEP", 7))
+# "Add a creator" suggests creators already loaded for other participants, but only those followed
+# by at least this many participants, so one person's family accounts aren't shown to others.
+SUGGEST_MIN_FOLLOWERS = max(1, int(_float("SUGGEST_MIN_FOLLOWERS", 2)))  # nightly database copies kept in DATA_DIR/backups
 
 
 def _secret() -> bytes:

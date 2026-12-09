@@ -9,7 +9,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -170,12 +170,26 @@ def magazine_public(m: dict, full: bool = False) -> dict:
         out["loading"] = issues.loading_creators(m["id"])
         out["scoring"] = issues.scoring_left(m)
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
+        previews = latest_pictures([s["username"] for s in subs])
         out["subscriptions"] = [{
             "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "rank": s["rank"],
             "group_id": s["group_id"], "content_types": jload(s["content_types"], None), "status": s["status"] or "queued",
             "error": s["error"] or "", "post_count": s["post_count"] or 0, "last_fetched_at": s["last_fetched_at"],
-            "avatar_url": links.avatar_url(s["username"]),
+            "avatar_url": links.avatar_url(s["username"]), "preview_url": previews.get(s["username"]),
         } for s in subs]
+    return out
+
+
+def latest_pictures(usernames: list[str]) -> dict[str, str]:
+    """Signed link to each creator's newest picture, so participants can check they added the right person."""
+    if not usernames:
+        return {}
+    rows = q(f"SELECT username, image_file, shortcode FROM posts WHERE image_file IS NOT NULL"
+             f" AND username IN ({','.join('?' * len(usernames))}) ORDER BY taken_at DESC", usernames)
+    out = {}
+    for r in rows:
+        if r["username"] not in out and (config.SCRAPER_MODE == "demo") == r["shortcode"].startswith("demo_"):
+            out[r["username"]] = links.media_url(r["image_file"])
     return out
 
 
@@ -242,6 +256,33 @@ def add_subscription(mag_id: int, body: SubIn, u=Depends(current_user)):
        (mag_id, username, body.rank, now_iso()))
     worker.enqueue(username, front=True)  # start fetching right away
     return magazine_public(own_magazine(mag_id, u), full=True)
+
+
+@app.get("/api/magazines/{mag_id}/suggestions")
+def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depends(current_user)):
+    """Creators already loaded for the app that match what the participant is typing. Free: nothing is
+    fetched. Only creators followed by SUGGEST_MIN_FOLLOWERS or more participants are suggested."""
+    own_magazine(mag_id, u)
+    term = q_.strip().lstrip("@").casefold()
+    if len(term) < 2 or "/" in term:
+        return []
+    source = "demo" if config.SCRAPER_MODE == "demo" else "instagram"
+    rows = q("SELECT c.username, c.full_name, c.post_count, COUNT(DISTINCT m.user_id) AS followers FROM creators c"
+             " JOIN subscriptions s USING(username) JOIN magazines m ON m.id = s.magazine_id"
+             " WHERE c.status='ready' AND c.source=? AND c.username NOT IN"
+             " (SELECT username FROM subscriptions WHERE magazine_id=?)"
+             " GROUP BY c.username HAVING followers >= ?", (source, mag_id, config.SUGGEST_MIN_FOLLOWERS))
+    hits = []
+    for r in rows:
+        name = (r["full_name"] or "").casefold()
+        if r["username"].startswith(term) or any(w.startswith(term) for w in name.split()):
+            hits.append((0, -r["followers"], r))
+        elif term in r["username"] or term in name:
+            hits.append((1, -r["followers"], r))
+    hits = [r for *_, r in sorted(hits, key=lambda h: (h[0], h[1], h[2]["username"]))[:6]]
+    previews = latest_pictures([r["username"] for r in hits])
+    return [{"username": r["username"], "full_name": r["full_name"] or "", "post_count": r["post_count"] or 0,
+             "avatar_url": links.avatar_url(r["username"]), "preview_url": previews.get(r["username"])} for r in hits]
 
 
 class SubUpdate(BaseModel):
