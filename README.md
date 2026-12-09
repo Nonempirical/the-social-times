@@ -157,7 +157,12 @@ and sponsored posts. The last two are off by default.
 ### PDF (`backend/app/pdf.py`)
 Slot-based layout so the page limit always holds: page 1 = masthead + top story + 4 posts,
 every further page = 6 posts (2 pages ≈ 11 posts). Posts fill the slots in score order,
-captions are trimmed word-by-word in the browser until they fit. The participant's text size
+captions are trimmed word-by-word in the browser until they fit. Before that, captions are
+cleaned up for print (`clean_caption`): hashtag-only lines and trailing hashtags, "link in bio"
+sentences, spacer lines (". . .") and empty lines are removed, and rows of more than 3 emoji are
+cut to 3. The words themselves and @mentions are never changed; the AI still reads the full
+caption. A caption that is nothing but hashtags is replaced by the AI's picture description.
+The participant's text size
 and typography (Account settings) are used in the print. Chromium renders the PDF and a PNG
 thumbnail of page 1 for the dashboard.
 

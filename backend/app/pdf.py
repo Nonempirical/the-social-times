@@ -114,8 +114,33 @@ def _img(p: dict) -> str | None:
     return f.as_uri() if f.exists() else None
 
 
+# ---- caption clean-up for print (the AI and the explanations still see the original) ----
+_EMOJI = r"(?:[\U0001F000-\U0001FAFF☀-➿⬀-⯿][️\U0001F3FB-\U0001F3FF]*(?:‍[\U0001F000-\U0001FAFF☀-➿][️]*)*)"
+_EMOJI_RUN = re.compile(rf"({_EMOJI}(?:\s*{_EMOJI}){{2}})(?:\s*{_EMOJI})+")  # 4 or more in a row
+_TAG = r"#[^\s#]+"
+_TAG_LINE = re.compile(rf"^[\s.·•|,-]*{_TAG}(?:[\s.·•|,-]*{_TAG})*[\s.·•|,-]*$")  # a line of only hashtags
+_TRAILING_TAGS = re.compile(rf"(?:\s*{_TAG}[.,!]?)+\s*$")
+_SPACER = re.compile(r"^\s*[.·•_—–-]{1,3}\s*$")  # the ". . ." lines people use to push hashtags down
+_LINK_IN_BIO = re.compile(r"link (?:is )?(?:in|i) (?:my |the |der |min )?bio\b|länk i (?:min )?bio\b", re.I)
+
+
+def clean_caption(text: str) -> str:
+    """Shortens a caption for print without changing its words:
+    hashtag-only lines and trailing hashtags, "link in bio" sentences, spacer lines and runs of
+    empty lines are removed, and rows of more than 3 emoji are cut to 3. Mentions are kept."""
+    lines = []
+    for line in (text or "").replace("\r", "").split("\n"):
+        if _TAG_LINE.match(line) or _SPACER.match(line):
+            continue
+        if _LINK_IN_BIO.search(line):  # drop the sentence that says it, keep the rest of the line
+            line = " ".join(s for s in re.split(r"(?<=[.!?])\s+", line) if not _LINK_IN_BIO.search(s))
+        lines.append(_EMOJI_RUN.sub(r"\1", line).rstrip())
+    out = re.sub(r"\n{2,}", "\n", "\n".join(lines)).strip()  # no empty lines on paper
+    return _TRAILING_TAGS.sub("", out).strip()
+
+
 def _caption(p: dict) -> str:
-    return html.escape((p.get("caption") or "").strip() or p.get("description") or "")
+    return html.escape(clean_caption(p.get("caption") or "") or p.get("description") or "")
 
 
 def _tags(p: dict, lang: str) -> str:
