@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config, issues, links, pdf, scraper
-from .db import ex, init_db, jload, now_iso, q, q1
+from .db import ex, init_db, jload, now_iso, q, q1, tx
 from .ranking import DEFAULT_PREFS, merged_prefs, rank_magazine, slots_for
 from .worker import BACKUP_DIR, make_backup, worker
 
@@ -183,7 +183,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
     if full:
         out["prefs"] = merged_prefs(m["prefs"])
         subs = q("SELECT s.*, c.full_name, c.status, c.error, c.post_count, c.last_fetched_at, c.source FROM subscriptions s"
-                 " LEFT JOIN creators c USING(username) WHERE s.magazine_id=? ORDER BY s.rank DESC, s.username",
+                 " LEFT JOIN creators c USING(username) WHERE s.magazine_id=? ORDER BY s.position IS NULL, s.position, s.id",
                  (m["id"],))
         for s in subs:
             if s["status"] == "ready" and not issues.creator_loaded(s):
@@ -194,7 +194,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
         previews = latest_pictures([s["username"] for s in subs])
         out["subscriptions"] = [{
-            "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "rank": s["rank"],
+            "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "position": s["position"], "max_posts": s["max_posts"] or 0,
             "group_id": s["group_id"], "content_types": jload(s["content_types"], None), "status": s["status"] or "queued",
             "error": s["error"] or "", "post_count": s["post_count"] or 0, "last_fetched_at": s["last_fetched_at"],
             "avatar_url": links.avatar_url(s["username"]), "preview_url": previews.get(s["username"]),
@@ -264,7 +264,6 @@ def delete_magazine(mag_id: int, u=Depends(current_user)):
 # -------------------------------------------------------- subscriptions ----
 class SubIn(BaseModel):
     username: str
-    rank: int = Field(default=3, ge=1, le=5)
 
 
 @app.post("/api/magazines/{mag_id}/subscriptions")
@@ -276,8 +275,10 @@ def add_subscription(mag_id: int, body: SubIn, u=Depends(current_user)):
         raise HTTPException(400, str(e))
     if q1("SELECT 1 FROM subscriptions WHERE magazine_id=? AND username=?", (mag_id, username)):
         raise HTTPException(409, f"@{username} is already in this magazine.")
-    ex("INSERT INTO subscriptions(magazine_id, username, rank, created_at) VALUES (?,?,?,?)",
-       (mag_id, username, body.rank, now_iso()))
+    # new creators go to the bottom of the priority list; the participant drags them up
+    pos = q1("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM subscriptions WHERE magazine_id=?", (mag_id,))["p"]
+    ex("INSERT INTO subscriptions(magazine_id, username, position, created_at) VALUES (?,?,?,?)",
+       (mag_id, username, pos, now_iso()))
     worker.enqueue(username, front=True)  # start fetching right away
     return magazine_public(own_magazine(mag_id, u), full=True)
 
@@ -309,9 +310,24 @@ def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depe
              "avatar_url": links.avatar_url(r["username"]), "preview_url": previews.get(r["username"])} for r in hits]
 
 
+class OrderIn(BaseModel):
+    ids: list[int]  # subscription ids, highest priority first
+
+
+@app.put("/api/magazines/{mag_id}/order")
+def reorder_subscriptions(mag_id: int, body: OrderIn, u=Depends(current_user)):
+    """The participant's priority list: top = shown most, bottom = least."""
+    own_magazine(mag_id, u)
+    mine = [r["id"] for r in q("SELECT id FROM subscriptions WHERE magazine_id=? ORDER BY position, id", (mag_id,))]
+    order = [i for i in dict.fromkeys(body.ids) if i in mine] + [i for i in mine if i not in body.ids]
+    with tx() as c:
+        for pos, sid in enumerate(order):
+            c.execute("UPDATE subscriptions SET position=? WHERE id=?", (pos, sid))
+    return magazine_public(own_magazine(mag_id, u), full=True)
+
+
 class BulkSubIn(BaseModel):
     usernames: list[str] = Field(max_length=300)
-    rank: int = Field(default=3, ge=1, le=5)
 
 
 @app.post("/api/magazines/{mag_id}/subscriptions/bulk")
@@ -327,8 +343,10 @@ def add_subscriptions(mag_id: int, body: BulkSubIn, u=Depends(current_user)):
     for username in dict.fromkeys(names):
         if q1("SELECT 1 FROM subscriptions WHERE magazine_id=? AND username=?", (mag_id, username)):
             continue
-        ex("INSERT INTO subscriptions(magazine_id, username, rank, created_at) VALUES (?,?,?,?)",
-           (mag_id, username, body.rank, now_iso()))
+        # at the bottom of the priority list, in the order they were ticked
+        pos = q1("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM subscriptions WHERE magazine_id=?", (mag_id,))["p"]
+        ex("INSERT INTO subscriptions(magazine_id, username, position, created_at) VALUES (?,?,?,?)",
+           (mag_id, username, pos, now_iso()))
         worker.enqueue(username)
     return magazine_public(own_magazine(mag_id, u), full=True)
 
@@ -365,7 +383,7 @@ def following(mag_id: int, body: FollowingIn, u=Depends(current_user)):
 
 
 class SubUpdate(BaseModel):
-    rank: int | None = Field(default=None, ge=1, le=5)
+    max_posts: int | None = Field(default=None, ge=0, le=12)  # most posts per issue; 0 = no limit
     content_types: dict | None = None
     clear_content_types: bool = False
     group_id: int | None = None  # 0 = no group
@@ -382,8 +400,8 @@ def own_sub(sub_id: int, u: dict) -> dict:
 @app.put("/api/subscriptions/{sub_id}")
 def update_subscription(sub_id: int, body: SubUpdate, u=Depends(current_user)):
     s = own_sub(sub_id, u)
-    if body.rank is not None:
-        ex("UPDATE subscriptions SET rank=? WHERE id=?", (body.rank, sub_id))
+    if body.max_posts is not None:
+        ex("UPDATE subscriptions SET max_posts=? WHERE id=?", (body.max_posts or None, sub_id))
     if body.group_id is not None:
         if body.group_id and not q1("SELECT 1 FROM groups WHERE id=? AND magazine_id=?", (body.group_id, s["magazine_id"])):
             raise HTTPException(404, "Group not found")

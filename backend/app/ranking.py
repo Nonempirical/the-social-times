@@ -3,7 +3,7 @@
 Every post gets five components in 0..1, combined as a weighted mean using the
 participant's weights (their personal "model", stored as JSON in magazines.prefs):
 
-  creator_rank  per-creator rank 1-5 set by the participant
+  creator_rank  the creator's place in the participant's priority list (top 1, bottom 0)
   engagement    percentile of (likes + 3*comments) within that creator's own posts,
                 so small family accounts are not drowned out by celebrities
   recency       exp decay over the issue window
@@ -13,7 +13,8 @@ participant's weights (their personal "model", stored as JSON in magazines.prefs
 
 Hard filters: types of content that are switched off, and posts the description
 clearly excludes (relevance < 0.15) are left out. A diversity penalty lowers
-each further post from the same creator so one account can't fill the issue.
+each further post from the same creator so one account can't fill the issue, and a
+participant can cap a creator at a number of posts per issue (max_posts).
 """
 import math
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,13 @@ def merged_prefs(raw: str | dict | None) -> dict:
     return out
 
 
+def creator_priority(subs: list[dict]) -> dict[str, float]:
+    """Place in the participant's priority list as 0..1: top 1, bottom 0, spread evenly."""
+    order = sorted(subs, key=lambda s: (s.get("position") is None, s.get("position") or 0, s["id"]))
+    n = len(order)
+    return {s["username"]: 1.0 if n == 1 else 1 - i / (n - 1) for i, s in enumerate(order)}
+
+
 def slots_for(page_limit: int) -> int:
     from .pdf import FIRST_PAGE_SLOTS, OTHER_PAGE_SLOTS
 
@@ -65,6 +73,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
         return {"window_days": days, "window_start": (now - timedelta(days=days)).isoformat(), "posts": [],
                 "selected": [], "prefs": prefs}
     sub_by_user = {s["username"]: s for s in subs}
+    priority = creator_priority(subs)
     marks = ",".join("?" * len(subs))
     all_posts = q(f"SELECT p.*, l.kind, l.sponsored, l.topics, l.description, l.source AS label_source,"
                   f" c.full_name FROM posts p LEFT JOIN post_labels l USING(shortcode)"
@@ -127,7 +136,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
         age_days = (now - parse_dt(p["taken_at"])).total_seconds() / 86400
         eng = pct(p)
         comp = {
-            "creator_rank": (int(sub["rank"]) - 1) / 4,
+            "creator_rank": priority[p["username"]],
             "engagement": eng,
             "recency": math.exp(-age_days / max(window / 2, 0.5)),
             "importance": max([eng if imp.get("high_engagement") else 0,
@@ -149,10 +158,11 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
             "topics": p["topics"], "matched": matched,
             "components": comp, "score": score, "reason": rel[p["shortcode"]]["reason"],
             "relevance_source": rel[p["shortcode"]]["source"], "label_source": p["label_source"] or "pending",
-            "excluded": excluded, "rank": sub["rank"],
+            "excluded": excluded, "priority": priority[p["username"]],
         })
 
-    # greedy selection with diversity penalty
+    # greedy selection with diversity penalty, and each creator's own cap (max_posts)
+    cap = {s["username"]: s["max_posts"] for s in subs if s.get("max_posts")}
     pool = [r for r in ranked if not r["excluded"]]
     selected, seen = [], {}
     while pool and len(selected) < need:
@@ -162,6 +172,10 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
         pool.remove(best)
         seen[best["username"]] = seen.get(best["username"], 0) + 1
         selected.append(best)
+        if best["username"] in cap and seen[best["username"]] >= cap[best["username"]]:
+            for r in [r for r in pool if r["username"] == best["username"]]:
+                pool.remove(r)
+                r["excluded"] = f"at most {cap[r['username']]} posts from this creator per issue"
     for r in ranked:
         r.setdefault("final", r["score"])
         r["selected"] = r in selected

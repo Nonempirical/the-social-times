@@ -137,10 +137,21 @@ dd { margin: 0; }
 .sub .rank { width: 10.5rem; flex: none; }
 .sub-options { display: grid; gap: 1rem; background: var(--soft); padding: 1rem; margin-top: 0.75rem; }
 .ava { flex: none; width: 2.5rem; height: 2.5rem; border-radius: 50%; object-fit: cover; }
-.group { border: 1px solid var(--rule); padding: 1rem 1rem 0; }
-.group > .hint { padding-bottom: 1rem; }
-.group > h3 { padding-bottom: 0.75rem; }
+.groups-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.75rem 0; border-top: 1px solid var(--rule); }
+.groups-bar .group-head { padding-bottom: 0; }
+.groups-bar .group-head input { width: 9rem; }
 .group-head { display: flex; gap: 0.5rem; padding-bottom: 0.75rem; }
+/* creators as cards in a priority list */
+.subs.priority { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+.sub.card-sub { border: 1px solid var(--ink); padding: 0.75rem; background: var(--paper); }
+.sub.card-sub[draggable='true'] { cursor: grab; }
+.sub.card-sub.dragging { opacity: 0.4; }
+.sub.card-sub.drop-before { box-shadow: 0 -3px 0 var(--ink); }
+.sub.card-sub.drop-after { box-shadow: 0 3px 0 var(--ink); }
+.drag-handle { color: var(--muted); font-size: 1.25rem; line-height: 1; user-select: none; }
+.place { flex: none; width: 1.75rem; height: 1.75rem; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ink); border-radius: 50%; font-size: 0.8125rem; font-weight: 700; }
+.move { display: inline-flex; gap: 0.25rem; }
+.group-tag { margin-left: 0.5rem; font-weight: 400; }
 .group-head input { font-weight: 700; border-color: transparent transparent var(--rule); padding-left: 0; }
 .group-head input:hover, .group-head input:focus { border-color: var(--ink); padding-left: 0.75rem; }
 .picker { display: grid; gap: 0.75rem; border: 1px solid var(--ink); padding: 1rem; margin: 0.5rem 0 1rem; }
@@ -200,7 +211,12 @@ dd { margin: 0; }
   .field-row { grid-template-columns: 1fr; }
   .sub-row { flex-wrap: wrap; }
   .sub-who { flex-basis: 100%; }
-  .sub .rank { flex: 1; width: auto; }
+  .sub .rank { flex: 1; width: auto; min-width: 8rem; }
+  /* touch screens reorder with ↑ ↓: number and name share the first line */
+  .card-sub .drag-handle { display: none; }
+  .card-sub .sub-who { flex: 1 1 calc(100% - 3rem); }
+  .card-sub .sub-row { gap: 0.5rem; }
+  .card-sub .btn.icon { width: 2.25rem; }
   .weight { grid-template-columns: minmax(0, 1fr) 2rem; padding: 0.5rem 0; }
   .weight label { grid-column: 1 / -1; }
   .notice .btn { width: 100%; }

@@ -109,7 +109,20 @@ const TEXTS = {
   'Delete group': ['Ta bort grupp', 'Gruppe löschen'],
   'Delete the group “{name}”? Its creators stay in your magazine.': ['Ta bort gruppen ”{name}”? Kontona finns kvar i din tidning.', 'Gruppe „{name}“ löschen? Die Konten bleiben in deinem Magazin.'],
   'No group': ['Ingen grupp', 'Keine Gruppe'],
-  'Drag creators here, or choose this group under ⋯.': ['Dra konton hit eller välj gruppen under ⋯.', 'Ziehe Konten hierher oder wähle die Gruppe unter ⋯.'],
+  Groups: ['Grupper', 'Gruppen'],
+  'Choose a creator’s group under ⋯.': ['Välj ett kontos grupp under ⋯.', 'Wähle die Gruppe eines Kontos unter ⋯.'],
+  'Your priority list: creators at the top are shown most. Drag the cards, or use ↑ ↓, to reorder.': ['Din prioriteringslista: konton högst upp visas mest. Dra korten, eller använd ↑ ↓, för att ändra ordningen.', 'Deine Prioritätenliste: Konten oben werden am meisten gezeigt. Ziehe die Karten oder nutze ↑ ↓, um die Reihenfolge zu ändern.'],
+  'Drag to reorder': ['Dra för att ändra ordningen', 'Ziehen, um die Reihenfolge zu ändern'],
+  'Priority {n}': ['Prioritet {n}', 'Priorität {n}'],
+  'Move up': ['Flytta upp', 'Nach oben'],
+  'Move down': ['Flytta ner', 'Nach unten'],
+  'Move @{u} up': ['Flytta upp @{u}', '@{u} nach oben'],
+  'Move @{u} down': ['Flytta ner @{u}', '@{u} nach unten'],
+  'Most posts per issue from @{u}': ['Högst antal inlägg per nummer från @{u}', 'Höchstens so viele Beiträge pro Ausgabe von @{u}'],
+  'Max: any': ['Max: alla', 'Max: alle'],
+  'Max: 1 post': ['Max: 1 inlägg', 'Max: 1 Beitrag'],
+  'Max: {n} posts': ['Max: {n} inlägg', 'Max: {n} Beiträge'],
+  'at most {x} posts from this creator per issue': ['högst {x} inlägg från det här kontot per nummer', 'höchstens {x} Beiträge von diesem Konto pro Ausgabe'],
   '{n} posts': ['{n} inlägg', '{n} Beiträge'],
   'How often to show @{u}': ['Hur ofta @{u} ska visas', 'Wie oft @{u} gezeigt wird'],
   'Options for @{u}': ['Alternativ för @{u}', 'Optionen für @{u}'],
@@ -162,7 +175,7 @@ const TEXTS = {
   "Describe what you want to see, and what you don't.": ['Beskriv vad du vill se och vad du inte vill se.', 'Beschreibe, was du sehen willst und was nicht.'],
   'Example: Show me family news like birthdays, new babies and trips. Leave out ads, memes and food photos.': ['Exempel: Visa mig familjenyheter som födelsedagar, nya bebisar och resor. Hoppa över reklam, memes och matbilder.', 'Beispiel: Zeig mir Familienneuigkeiten wie Geburtstage, Babys und Reisen. Lass Werbung, Memes und Essensfotos weg.'],
   'Advanced: what matters most': ['Avancerat: vad som väger tyngst', 'Erweitert: was am meisten zählt'],
-  'Who posted it (your ranks)': ['Vem som postade (din rangordning)', 'Wer es gepostet hat (deine Rangfolge)'],
+  'Who posted it (your order)': ['Vem som postade (din ordning)', 'Wer es gepostet hat (deine Reihenfolge)'],
   'Matches your description': ['Passar din beskrivning', 'Passt zu deiner Beschreibung'],
   'Importance filters': ['Det som är viktigast för dig', 'Was dir am wichtigsten ist'],
   'Likes & comments': ['Gillningar & kommentarer', 'Likes & Kommentare'],
@@ -262,7 +275,7 @@ export function t(text, values = {}) {
 }
 
 // Server messages with a name or word list inside.
-const PATTERNS = ['@{x} is already in this magazine.', 'Still loading posts from {x}.', 'mentions {x}', 'you excluded {x}']
+const PATTERNS = ['@{x} is already in this magazine.', 'Still loading posts from {x}.', 'mentions {x}', 'you excluded {x}', 'at most {x} posts from this creator per issue']
   .map((p) => [p, new RegExp(`^${p.replace(/\./g, '\\.').replace('{x}', '(.+)')}$`)])
 export function tServer(msg) {
   if (!msg || TEXTS[msg]) return t(msg || '')
