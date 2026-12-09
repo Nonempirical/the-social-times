@@ -15,7 +15,7 @@ import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
-from . import config, groq, issues, llm, scraper
+from . import chat, config, issues, llm, scraper
 from .db import backup, ex, jload, parse_dt, q, q1, tx
 
 log = logging.getLogger("worker")
@@ -242,7 +242,7 @@ class Worker:
                 for r in q("SELECT DISTINCT username FROM subscriptions"):
                     self.enqueue(r["username"])
                 self._backfill_avatar()
-                if config.USE_GROQ and groq.available() and not self.queue and not self.current:
+                if config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
                     llm.label_posts([r["shortcode"] for r in q(
                         "SELECT p.shortcode FROM posts p JOIN post_labels l USING(shortcode) JOIN subscriptions s USING(username)"
                         " WHERE (l.source='heuristic' OR l.topics IS NULL) AND p.shortcode NOT LIKE 'demo\\_%' ESCAPE '\\'"

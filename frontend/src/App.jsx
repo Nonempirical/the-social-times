@@ -66,10 +66,16 @@ export default function App() {
           )}
           <Select className="lang" aria-label={t('Language')} value={lang} onChange={changeLang} options={Object.entries(LANGS)} />
           {authed ? (
-            <Link to="/account" className="profile">
-              <span className="avatar" aria-hidden>{(user.name || user.code).slice(0, 3).toUpperCase()}</span>
-              {t('Settings')}
-            </Link>
+            <>
+              <Link to="/account" className="profile">
+                <span className="avatar" aria-hidden>{(user.name || user.code).slice(0, 3).toUpperCase()}</span>
+                {t('Settings')}
+              </Link>
+              <button className="profile logout" onClick={logout}>
+                <span className="avatar" aria-hidden>⏻</span>
+                {t('Log out')}
+              </button>
+            </>
           ) : (
             <Link to="/contact" className="small">{t('Contact us')}</Link>
           )}

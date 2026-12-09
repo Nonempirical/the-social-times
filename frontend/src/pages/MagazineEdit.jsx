@@ -4,6 +4,7 @@ import { api, fmtDate } from '../api.js'
 import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
 import CreatorInput from '../components/CreatorInput.jsx'
+import FollowingPicker from '../components/FollowingPicker.jsx'
 import PagePreview from '../components/PagePreview.jsx'
 import SaveBar from '../components/SaveBar.jsx'
 import { IssueViewer } from '../components/Viewer.jsx'
@@ -54,7 +55,7 @@ export default function MagazineEdit() {
     const m = await api(`/magazines/${id}`)
     setMag(m)
     if (resetForm || !saved.current) {
-      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, prefs: m.prefs }
+      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs }
       saved.current = JSON.stringify(f)
       setForm(f)
     }
@@ -96,7 +97,7 @@ export default function MagazineEdit() {
     try {
       const m = await api(`/magazines/${id}`, { method: 'PUT', body: form })
       setMag(m)
-      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, prefs: m.prefs }
+      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs }
       saved.current = JSON.stringify(f)
       setForm(f)
       setPreviewKey((k) => k + 1)
@@ -352,6 +353,11 @@ export default function MagazineEdit() {
                 <Select id="m-pages" value={form.page_limit} onChange={(v) => setForm({ ...form, page_limit: v })}
                   options={[1, 2, 3, 4, 5, 6].map((n) => [n, t(n === 1 ? '1 page (up to {p} posts)' : '{n} pages (up to {p} posts)', { n, p: n * 6 - 1 })])} />
               </div>
+              <div className="field">
+                <label htmlFor="m-orient">{t('Page format')}</label>
+                <Select id="m-orient" value={form.orientation} onChange={(v) => setForm({ ...form, orientation: v })}
+                  options={[['portrait', t('A4 upright')], ['landscape', t('A4 landscape')]]} />
+              </div>
             </div>
           </section>
 
@@ -370,6 +376,7 @@ export default function MagazineEdit() {
               </form>
             )}
             <CreatorInput magId={id} value={newSub} onChange={setNewSub} onAdd={addSub} />
+            {mag.following_lookup && <FollowingPicker magId={id} onAdded={(m) => { setMag(m); setPreviewKey((k) => k + 1) }} />}
             {mag.groups.length > 0 && (
               <div className="groups-bar">
                 <span className="small strong">{t('Groups')}</span>

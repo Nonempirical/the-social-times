@@ -2,15 +2,21 @@
 
 Layout is slot based so the PDF can never overflow its page limit:
   page 1  masthead + 1 hero + 4 cards
-  page 2+ 6 cards (2 x 3)
-Posts fill the slots in score order. Captions are trimmed in the browser
+  page 2+ 6 cards (2 x 3, or 3 x 2 in landscape)
+Posts fill the slots in score order.
+Portrait and square pictures sit beside the text instead of above it, so they aren't cut down to a
+thin strip; crops keep the upper part of a picture, where faces usually are. Captions are trimmed in the browser
 (word by word, with an ellipsis) until they fit their box.
 """
 import html
 import logging
 import re
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
+
+from PIL import Image
 
 from . import config, links
 from .db import parse_dt
@@ -28,8 +34,11 @@ FONTS = {
     "Atkinson Hyperlegible": "'Atkinson Hyperlegible', Verdana, 'DejaVu Sans', sans-serif",
 }
 
+PAGE_PX = {"portrait": (794, 1123), "landscape": (1123, 794)}  # A4 at 96 dpi
+TALL = 1.15  # width/height below this: picture beside the text
+TALL_SHORT_CARD = 1.4  # the same in the shorter cards on page 1, where a 4:3 strip would lose its top
+
 CSS = """
-@page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: #fff; color: #111; }
 body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -43,7 +52,9 @@ body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webki
 .foot { position: absolute; left: 11mm; right: 11mm; bottom: 5mm; display: flex; justify-content: space-between; font-size: 7.5pt; color: #555; border-top: .5pt solid #999; padding-top: 1mm; }
 .hero { flex: none; height: 100mm; display: grid; grid-template-columns: 58% 1fr; grid-template-rows: minmax(0, 1fr); gap: 5mm; border-bottom: .8pt solid #111; padding-bottom: 4mm; }
 .hero.noimg { grid-template-columns: 1fr; }
-.hero img { width: 100%; height: 100%; min-height: 0; object-fit: cover; display: block; }
+.hero img { width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: 50% 30%; display: block; }
+.hero.tall { grid-template-columns: auto 1fr; }
+.hero.tall img { width: auto; max-width: 100%; aspect-ratio: var(--ar); }
 .hero .txt { display: flex; flex-direction: column; min-height: 0; }
 .hero .label { font-size: .75em; text-transform: uppercase; letter-spacing: .15em; margin-bottom: 1.5mm; }
 .hero h2 { font-size: 1.55em; line-height: 1.15; margin-bottom: 2mm; }
@@ -51,16 +62,28 @@ body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webki
 .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4mm 6mm; }
 .grid.r2 { grid-template-rows: 1fr 1fr; }
 .grid.r3 { grid-template-rows: 1fr 1fr 1fr; }
-.card { min-height: 0; display: flex; flex-direction: column; border-top: .8pt solid #111; padding-top: 2mm; }
-.card .imgbox { flex: none; height: 58%; margin-bottom: 2mm; }
-.r2 .card .imgbox { height: 52%; }
-.card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-top: .8pt solid #111; padding-top: 2mm; }
+.card .imgbox { flex: none; width: 100%; aspect-ratio: var(--ar, 1.9); max-height: 58%; margin-bottom: 2mm; }
+.r2 .card .imgbox { max-height: 55%; }
+.card img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; display: block; }
+.card.tall { flex-direction: row; gap: 3mm; }
+.card.tall .imgbox { width: auto; height: 100%; max-height: none; max-width: 55%; margin-bottom: 0; }
+.body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .who { font-weight: 700; font-size: .95em; }
 .card img.ava, .hero img.ava { display: inline-block; width: 1.5em; height: 1.5em; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: .4em; }
 .meta { font-size: .78em; color: #444; margin-bottom: 1mm; }
 .cap { flex: 1; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
 .card.noimg .cap { font-size: 1.12em; font-style: italic; }
 .empty { border: .8pt dashed #999; display: flex; align-items: center; justify-content: center; color: #777; font-style: italic; text-align: center; padding: 6mm; }
+/* landscape: hero on the left of page 1, three columns after */
+.landscape .page { width: 297mm; height: 210mm; }
+.landscape .mast h1 { font-size: 28pt; }
+.spread { flex: 1; min-height: 0; display: grid; grid-template-columns: 44% 1fr; gap: 6mm; }
+.landscape .hero { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: 62% minmax(0, 1fr);
+  gap: 3mm; border-bottom: 0; padding-bottom: 0; border-top: .8pt solid #111; padding-top: 2mm; }
+.landscape .hero.noimg { grid-template-rows: minmax(0, 1fr); }
+.landscape .hero.tall img { justify-self: start; }
+.grid.c3 { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
 .tag { display: inline-block; border: .6pt solid #111; border-radius: 1.5mm; padding: 0 1.4mm; font-size: .72em; margin-left: 1.5mm; vertical-align: 1pt; }
 """
 
@@ -112,11 +135,34 @@ def _date(s: str, lang: str) -> str:
     return f"{d.day}{'.' if lang == 'de' else ''} {LABELS[lang]['months'].split()[d.month - 1]} {d.year}"
 
 
-def _img(p: dict) -> str | None:
+@lru_cache(maxsize=4096)
+def _ratio(path: str, mtime: float) -> float:
+    try:
+        with Image.open(path) as im:  # reads only the header
+            w, h = im.size
+        return w / h if h else 1.0
+    except Exception:
+        return 1.5
+
+
+def _img(p: dict) -> tuple[str, float] | None:
+    """The picture's URI and its width/height."""
     if not p.get("image_file"):
         return None
     f = config.MEDIA_DIR / p["image_file"]
-    return f.as_uri() if f.exists() else None
+    if not f.exists():
+        return None
+    return f.as_uri(), _ratio(str(f), f.stat().st_mtime)
+
+
+def _tall(img: tuple[str, float] | None, below: float = TALL) -> str:
+    """Closes the class attribute and gives the picture box the picture's shape: a portrait or square
+    picture goes beside the text (box at most a bit taller than 3:4), a wide one above it."""
+    if not img:
+        return '"'
+    if img[1] < below:
+        return f' tall" style="--ar:{max(img[1], 0.7):.3f}"'
+    return f'" style="--ar:{img[1]:.3f}"'
 
 
 # ---- caption clean-up for print (the AI and the explanations still see the original) ----
@@ -170,15 +216,15 @@ def _ava(p: dict) -> str:
     return f'<img class="ava" src="{f.as_uri()}">' if f.exists() else ""
 
 
-def _card(p: dict | None, lang: str) -> str:
+def _card(p: dict | None, lang: str, tall_below: float = TALL) -> str:
     if p is None:
         return '<div class="card"></div>'
     img = _img(p)
-    imgtag = f'<div class="imgbox"><img src="{img}"></div>' if img else ""
-    return (f'<div class="card{"" if img else " noimg"}">{imgtag}'
+    imgtag = f'<div class="imgbox"><img src="{img[0]}"></div>' if img else ""
+    return (f'<div class="card{"" if img else " noimg"}{_tall(img, tall_below)}>{imgtag}<div class="body">'
             f'<div class="who">{_ava(p)}{html.escape(p["full_name"])}{_tags(p, lang)}</div>'
             f'<div class="meta">@{html.escape(p["username"])} · {_date(p["taken_at"], lang)}</div>'
-            f'{_caption(p)}</div>')
+            f'{_caption(p)}</div></div>')
 
 
 def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_start: str, window_end: str) -> str:
@@ -190,14 +236,15 @@ def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_s
     L = LABELS[lang]
     ws, we = _date(window_start, lang), _date(window_end, lang)
     n_pages = max(1, int(mag["page_limit"]))
+    landscape = mag.get("orientation") == "landscape"
     pages = []
 
     hero = posts[0] if posts else None
     rest = posts[1:]
     if hero:
         img = _img(hero)
-        hero_html = (f'<div class="hero{"" if img else " noimg"}">'
-                     + (f'<img src="{img}">' if img else "")
+        hero_html = (f'<div class="hero{"" if img else " noimg"}{_tall(img)}>'
+                     + (f'<img src="{img[0]}">' if img else "")
                      + f'<div class="txt"><div class="label">{L["top"]}{_tags(hero, lang)}</div>'
                        f'<h2>{_ava(hero)}{html.escape(hero["full_name"])}</h2>'
                        f'<div class="meta">@{html.escape(hero["username"])} · {_date(hero["taken_at"], lang)}</div>'
@@ -206,22 +253,25 @@ def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_s
         hero_html = f'<div class="hero noimg"><div class="empty">{L["empty"]}</div></div>'
     first = rest[:FIRST_PAGE_SLOTS - 1]
     first += [None] * (FIRST_PAGE_SLOTS - 1 - len(first))
+    cards = f'<div class="grid r2">{"".join(_card(p, lang, TALL_SHORT_CARD) for p in first)}</div>'
     pages.append(
         f'<section class="page"><header class="mast"><div class="kicker"><span>{L["issue"]} {issue_no}</span>'
         f'<span>{ws} – {we}</span><span>{L["for"]} {who}</span></div><h1>{title}</h1>'
-        f'<div class="sub">The Social Times · {L["sub"]}</div></header>{hero_html}'
-        f'<div class="grid r2">{"".join(_card(p, lang) for p in first)}</div>'
-        f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>1 / {n_pages}</span></div></section>')
+        f'<div class="sub">The Social Times · {L["sub"]}</div></header>'
+        + (f'<div class="spread">{hero_html}{cards}</div>' if landscape else hero_html + cards)
+        + f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>1 / {n_pages}</span></div></section>')
     rest = rest[FIRST_PAGE_SLOTS - 1:]
     for i in range(1, n_pages):
         chunk = rest[(i - 1) * OTHER_PAGE_SLOTS:i * OTHER_PAGE_SLOTS]
         chunk += [None] * (OTHER_PAGE_SLOTS - len(chunk))
         pages.append(
             f'<section class="page"><div class="runhead"><span>{title}</span><span>{ws} – {we}</span></div>'
-            f'<div class="grid r3">{"".join(_card(p, lang) for p in chunk)}</div>'
+            f'<div class="grid {"c3" if landscape else "r3"}">{"".join(_card(p, lang) for p in chunk)}</div>'
             f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>{i + 1} / {n_pages}</span></div></section>')
     return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>{title}</title>'
-            f'<style>:root{{--font:{font};--fs:{fs:.2f}pt}}{CSS}</style></head><body>{"".join(pages)}</body></html>')
+            f'<style>@page {{ size: A4 {"landscape" if landscape else "portrait"}; margin: 0; }}'
+            f':root{{--font:{font};--fs:{fs:.2f}pt}}{CSS}</style></head>'
+            f'<body class="{"landscape" if landscape else "portrait"}">{"".join(pages)}</body></html>')
 
 
 def preview_html(*args) -> str:
@@ -246,7 +296,8 @@ def render(html_text: str, out_dir: Path, stem: str) -> tuple[Path, Path]:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=config.CHROMIUM_EXECUTABLE, args=["--no-sandbox"])
         try:
-            page = browser.new_page(viewport={"width": 794, "height": 1123})
+            w, h = PAGE_PX["landscape" if '<body class="landscape">' in html_text else "portrait"]
+            page = browser.new_page(viewport={"width": w, "height": h})
             page.emulate_media(media="print")
             page.goto(html_path.as_uri(), wait_until="load", timeout=60000)
             page.evaluate(FIT_JS)

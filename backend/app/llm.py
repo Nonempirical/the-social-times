@@ -1,4 +1,4 @@
-"""AI post understanding (Groq or Claude), with keyword heuristics as a fallback.
+"""AI post understanding (OpenAI, Groq or Claude), with keyword heuristics as a fallback.
 
 1. label_posts(): once per post, shared by every participant (cached in
    post_labels). Looks at image + caption and returns the content kind
@@ -7,7 +7,7 @@
 2. relevance(): per magazine prompt (cached by prompt hash). Text-only call
    that scores each post 0..1 against the participant's own words.
 
-Without GROQ_API_KEY or ANTHROPIC_API_KEY every function falls back to the heuristics below,
+Without OPENAI_API_KEY, GROQ_API_KEY or ANTHROPIC_API_KEY every function falls back to the heuristics below,
 so the prototype keeps working (just less cleverly).
 """
 import base64
@@ -20,7 +20,7 @@ import threading
 
 from PIL import Image
 
-from . import config, groq
+from . import chat, config
 from .db import now_iso, q, tx
 from .topics import SHARED, SPONSORED, TOPICS, topics_in
 
@@ -186,7 +186,7 @@ def _img_block(path) -> dict | None:
         return None
 
 
-def _groq_labels(posts: list[dict]) -> dict[str, tuple[dict, str]]:
+def _chat_labels(posts: list[dict]) -> dict[str, tuple[dict, str]]:
     """Captions in batches; the picture itself only when there is hardly any caption (images use up the free limit)."""
     out = {}
     ids = {p["shortcode"] for p in posts}
@@ -195,15 +195,15 @@ def _groq_labels(posts: list[dict]) -> dict[str, tuple[dict, str]]:
     for i in range(0, len(wordy), 12):
         text = "\n".join(json.dumps({"id": p["shortcode"], "creator": p["username"], "caption": (p["caption"] or "")[:500],
                                      "image": (p["accessibility"] or "")[:200]}, ensure_ascii=False) for p in wordy[i:i + 12])
-        data = groq.call(text + "\n\n" + LABEL_INSTRUCTIONS, LABEL_SCHEMA, 2500)
+        data = chat.call(text + "\n\n" + LABEL_INSTRUCTIONS, LABEL_SCHEMA, 2500)
         for x in (data or {}).get("posts", []):
             if x["id"] in ids:
                 out[x["id"]] = (x, "llm")
     for p in bare:
         blk = _img_block(config.MEDIA_DIR / p["image_file"])
-        if not blk or not groq.available(config.GROQ_VISION_MODEL):
+        if not blk or not chat.available(config.CHAT_VISION_MODEL):
             continue
-        data = groq.call([
+        data = chat.call([
             {"type": "text", "text": f"Instagram post by @{p['username']}. Caption: {p['caption'] or '(none)'}\n\n" + LABEL_INSTRUCTIONS
              + '\nAnswer as JSON for this one post: {"kind": "...", "sponsored": true or false, "topics": ["..."], "description": "..."}'},
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + blk["source"]["data"]}},
@@ -223,8 +223,8 @@ def label_posts(shortcodes: list[str]):
     marks = ",".join("?" * len(shortcodes))
     posts = q(f"SELECT * FROM posts WHERE shortcode IN ({marks})", shortcodes)
     results: dict[str, tuple[dict, str]] = {}
-    if config.USE_GROQ:
-        results = _groq_labels(posts)
+    if config.USE_CHAT_API:
+        results = _chat_labels(posts)
     elif config.LLM_ENABLED:
         for i in range(0, len(posts), 8):
             batch = posts[i:i + 8]
@@ -307,7 +307,7 @@ def _scores(data: dict | None, batch: list[dict]) -> dict[str, dict]:
             for x in (data or {}).get("scores", []) if x["id"] in ids}
 
 
-# Groq's free limit makes scoring take minutes, so it runs in the background and fills the cache.
+# OpenAI and Groq score in the background and fill the cache (Groq's free limit makes it take minutes).
 _bg: dict[str, int] = {}  # prompt hash -> posts still to score
 _bg_lock = threading.Lock()
 
@@ -318,7 +318,7 @@ def scoring_left(prompt: str) -> int:
 
 def _score_in_background(h: str, prompt: str, posts: list[dict], labels: dict[str, dict]):
     with _bg_lock:
-        if h in _bg or not groq.available():
+        if h in _bg or not chat.available():
             return
         _bg[h] = len(posts)
 
@@ -326,9 +326,9 @@ def _score_in_background(h: str, prompt: str, posts: list[dict], labels: dict[st
         try:
             for i in range(0, len(posts), 12):
                 batch = posts[i:i + 12]
-                got = _scores(groq.call(_rel_prompt(prompt, batch, labels, 400), REL_SCHEMA, 2500), batch)
+                got = _scores(chat.call(_rel_prompt(prompt, batch, labels, 400), REL_SCHEMA, 2500), batch)
                 if not got:
-                    groq.pause()  # don't start over at once; keywords are used meanwhile
+                    chat.pause()  # don't start over at once; keywords are used meanwhile
                     return
                 with tx() as c:
                     for sc, v in got.items():
@@ -337,7 +337,7 @@ def _score_in_background(h: str, prompt: str, posts: list[dict], labels: dict[st
                 _bg[h] = max(0, _bg[h] - len(batch))
         except Exception:
             log.exception("background scoring failed")
-            groq.pause()
+            chat.pause()
         finally:
             _bg.pop(h, None)
 
@@ -358,7 +358,7 @@ def relevance(prompt: str, posts: list[dict], labels: dict[str, dict]) -> dict[s
             out[r["shortcode"]] = {"score": r["score"], "reason": r["reason"], "source": r["source"]}
     missing = [p for p in posts if p["shortcode"] not in out]
     fresh: dict[str, dict] = {}
-    if missing and config.USE_GROQ:
+    if missing and config.USE_CHAT_API:
         _score_in_background(h, prompt, missing, labels)
     elif missing and config.LLM_ENABLED:
         for i in range(0, len(missing), 40):

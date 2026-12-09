@@ -96,20 +96,32 @@ def login(body: LoginIn, request: Request):
     code = body.code.strip().upper()
     if not CODE_RE.match(code):
         _login_failed(ip, 400, "Participant codes are 2-20 letters or digits, e.g. P07.")
-    if config.PARTICIPANT_CODES and code not in config.PARTICIPANT_CODES:
+    if config.PARTICIPANT_CODES and code not in config.PARTICIPANT_CODES and code not in config.TEST_CODES:
         _login_failed(ip, 403, "Unknown participant code.")
     u = q1("SELECT * FROM users WHERE code=?", (code,))
-    if not u:
-        uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
-        ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-           " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(DEFAULT_PREFS),
-                                        now_iso(), now_iso()))
-        u = q1("SELECT * FROM users WHERE id=?", (uid,))
-    return user_public(u)
+    if u and code in config.TEST_CODES:  # every test starts from scratch
+        _wipe_user(u)
+        u = None
+    return user_public(u or _new_user(code))
+
+
+def _new_user(code: str) -> dict:
+    uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
+    ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
+       " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(DEFAULT_PREFS),
+                                    now_iso(), now_iso()))
+    return q1("SELECT * FROM users WHERE id=?", (uid,))
+
+
+def _wipe_user(u: dict):
+    """Everything of one participant: profile, magazines, creators chosen, groups, issues and their files.
+    Scraped posts stay in the shared cache, so the next test doesn't wait for Instagram again."""
+    shutil.rmtree(config.ISSUE_DIR / f"user{u['id']}", ignore_errors=True)
+    ex("DELETE FROM users WHERE id=?", (u["id"],))  # magazines, subscriptions, groups, issues cascade
 
 
 def user_public(u: dict) -> dict:
-    return {k: u[k] for k in ("code", "name", "email", "text_size", "font", "lang")}
+    return {k: u[k] for k in ("code", "name", "email", "text_size", "font", "lang")} | {"test": u["code"] in config.TEST_CODES}
 
 
 class MeIn(BaseModel):
@@ -125,6 +137,15 @@ def me(u=Depends(current_user)):
     return user_public(u)
 
 
+@app.post("/api/me/reset")
+def reset_me(u=Depends(current_user)):
+    """Clear a test account and start again with an empty magazine."""
+    if u["code"] not in config.TEST_CODES:
+        raise HTTPException(403, "Only test accounts can be cleared.")
+    _wipe_user(u)
+    return user_public(_new_user(u["code"]))
+
+
 @app.put("/api/me")
 def update_me(body: MeIn, u=Depends(current_user)):
     data = body.model_dump(exclude_none=True)
@@ -137,8 +158,7 @@ def update_me(body: MeIn, u=Depends(current_user)):
 def delete_me(u=Depends(current_user)):
     """Deletes the participant: settings, magazines, creators chosen and every printed issue.
     Posts in the shared cache stay until no one follows the creator and they get old."""
-    shutil.rmtree(config.ISSUE_DIR / f"user{u['id']}", ignore_errors=True)
-    ex("DELETE FROM users WHERE id=?", (u["id"],))  # magazines, subscriptions, groups and issues cascade
+    _wipe_user(u)
     logging.getLogger("api").info("participant %s deleted their data", u["code"])
     return {"ok": True}
 
@@ -155,6 +175,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
     last = q1("SELECT * FROM issues WHERE magazine_id=? AND pdf_file IS NOT NULL ORDER BY id DESC LIMIT 1", (m["id"],))
     out = {
         "id": m["id"], "title": m["title"], "interval": m["interval"], "page_limit": m["page_limit"],
+        "orientation": m.get("orientation") or "portrait",
         "last_published": last["created_at"] if last else None,
         "next_issue_at": issues.next_issue_at(m).isoformat(timespec="seconds"),
         "slots": slots_for(m["page_limit"]),
@@ -169,6 +190,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
                 s["status"], s["post_count"] = "queued", 0
         out["loading"] = issues.loading_creators(m["id"])
         out["scoring"] = issues.scoring_left(m)
+        out["following_lookup"] = config.FOLLOWING_LOOKUP
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
         previews = latest_pictures([s["username"] for s in subs])
         out["subscriptions"] = [{
@@ -202,14 +224,16 @@ class MagazineIn(BaseModel):
     title: str | None = Field(default=None, max_length=60)
     interval: str | None = Field(default=None, pattern="^(day|week|month)$")
     page_limit: int | None = Field(default=None, ge=1, le=6)
+    orientation: str | None = Field(default=None, pattern="^(portrait|landscape)$")
     prefs: dict | None = None
 
 
 @app.post("/api/magazines")
 def create_magazine(body: MagazineIn, u=Depends(current_user)):
-    mid = ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-             " VALUES (?,?,?,?,?,?,?)",
+    mid = ex("INSERT INTO magazines(user_id, title, interval, page_limit, orientation, prefs, created_at, updated_at)"
+             " VALUES (?,?,?,?,?,?,?,?)",
              (u["id"], body.title or "New magazine", body.interval or "week", body.page_limit or 2,
+              body.orientation or "portrait",
               json.dumps(merged_prefs(body.prefs)), now_iso(), now_iso()))
     return magazine_public(q1("SELECT * FROM magazines WHERE id=?", (mid,)), full=True)
 
@@ -224,9 +248,9 @@ def update_magazine(mag_id: int, body: MagazineIn, u=Depends(current_user)):
     m = own_magazine(mag_id, u)
     title = body.title.strip() if body.title and body.title.strip() else m["title"]
     prefs = merged_prefs(body.prefs) if body.prefs is not None else merged_prefs(m["prefs"])
-    ex("UPDATE magazines SET title=?, interval=?, page_limit=?, prefs=?, updated_at=? WHERE id=?",
-       (title, body.interval or m["interval"], body.page_limit or m["page_limit"], json.dumps(prefs),
-        now_iso(), mag_id))
+    ex("UPDATE magazines SET title=?, interval=?, page_limit=?, orientation=?, prefs=?, updated_at=? WHERE id=?",
+       (title, body.interval or m["interval"], body.page_limit or m["page_limit"],
+        body.orientation or m.get("orientation") or "portrait", json.dumps(prefs), now_iso(), mag_id))
     return magazine_public(own_magazine(mag_id, u), full=True)
 
 
@@ -310,6 +334,62 @@ def reorder_subscriptions(mag_id: int, body: OrderIn, u=Depends(current_user)):
         for pos, (sid, rank) in enumerate(order):
             c.execute("UPDATE subscriptions SET position=?, rank=? WHERE id=?", (pos, rank, sid))
     return magazine_public(own_magazine(mag_id, u), full=True)
+
+
+class BulkSubIn(BaseModel):
+    usernames: list[str] = Field(max_length=300)
+
+
+@app.post("/api/magazines/{mag_id}/subscriptions/bulk")
+def add_subscriptions(mag_id: int, body: BulkSubIn, u=Depends(current_user)):
+    """Several creators at once, e.g. ticked in the list of accounts the participant follows."""
+    own_magazine(mag_id, u)
+    names = []
+    for raw in body.usernames:
+        try:
+            names.append(scraper.normalise_username(raw))
+        except ValueError:
+            continue
+    for username in dict.fromkeys(names):
+        if q1("SELECT 1 FROM subscriptions WHERE magazine_id=? AND username=?", (mag_id, username)):
+            continue
+        # at the bottom of the priority list, in the order they were ticked
+        pos = q1("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM subscriptions WHERE magazine_id=?", (mag_id,))["p"]
+        ex("INSERT INTO subscriptions(magazine_id, username, position, created_at) VALUES (?,?,?,?)",
+           (mag_id, username, pos, now_iso()))
+        worker.enqueue(username)
+    return magazine_public(own_magazine(mag_id, u), full=True)
+
+
+class FollowingIn(BaseModel):
+    username: str
+
+
+_last_lookup: dict[int, float] = {}  # user id -> time of their last lookup (each one costs Apify credit)
+
+
+@app.post("/api/magazines/{mag_id}/following")
+def following(mag_id: int, body: FollowingIn, u=Depends(current_user)):
+    """The accounts a participant's *public* profile follows, to pick creators from.
+    Opt-in and data-minimising: the list goes back to the browser and is not stored; only the
+    accounts the participant then adds become subscriptions."""
+    own_magazine(mag_id, u)
+    if not config.FOLLOWING_LOOKUP:
+        raise HTTPException(404, "Loading the accounts you follow is not switched on.")
+    try:
+        username = scraper.normalise_username(body.username)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if config.SCRAPER_MODE != "demo" and time.time() - _last_lookup.get(u["id"], 0) < 60:
+        raise HTTPException(429, "Please wait a minute before loading the list again.")
+    _last_lookup[u["id"]] = time.time()
+    try:
+        accounts = scraper.following(username)
+    except scraper.FollowingUnavailable as e:
+        raise HTTPException(502, str(e))
+    added = {r["username"] for r in q("SELECT username FROM subscriptions WHERE magazine_id=?", (mag_id,))}
+    accounts.sort(key=lambda a: (a["is_private"], a["username"]))
+    return {"accounts": [a | {"added": a["username"] in added} for a in accounts]}
 
 
 class SubUpdate(BaseModel):
@@ -432,6 +512,7 @@ def _check_printable(m: dict):
 def page_preview(mag_id: int, body: PageIn, u=Depends(current_user)):
     args, r, prompt_pending = _draft(mag_id, body, u)
     return {"html": pdf.preview_html(*args), "pages": args[0]["page_limit"], "title": args[0]["title"],
+            "landscape": args[0].get("orientation") == "landscape",
             "weights": r.get("weights", {}), "prompt_pending": prompt_pending,
             "posts": [_explain(p) for p in r["selected"]],
             "left_out": [_explain(p) for p in r["posts"] if not p["selected"]]}
@@ -491,7 +572,8 @@ def issue_page(issue_id: int, x_participant: str = Header(default="")):
     if not path.exists():
         raise HTTPException(404, "Issue not found")
     text = path.read_text(encoding="utf-8")
-    return {"html": pdf.for_browser(text), "pages": text.count('<section class="page">')}
+    return {"html": pdf.for_browser(text), "pages": text.count('<section class="page">'),
+            "landscape": '<body class="landscape">' in text}
 
 
 @app.get("/api/issues/{issue_id}/thumb")
@@ -504,8 +586,9 @@ def issue_thumb(issue_id: int, request: Request, x_participant: str = Header(def
 @app.get("/api/status")
 def status():
     """Also the health check of the hosting platform."""
-    return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_model": config.GROQ_MODEL if config.USE_GROQ else config.LLM_MODEL,
-            "instagram_session": bool(config.IG_SESSION_USER), "worker": worker.status()}
+    return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_provider": config.LLM_PROVIDER,
+            "llm_model": config.CHAT_MODEL if config.USE_CHAT_API else config.LLM_MODEL,
+            "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status()}
 
 
 def admin(x_admin_key: str = Header(default=""), key: str = ""):

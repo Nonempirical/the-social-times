@@ -9,6 +9,7 @@ Three back-ends:
     tested offline (or when Instagram rate-limits you during a study session).
 """
 import io
+import json
 import logging
 import random
 import re
@@ -387,6 +388,61 @@ def apify_fetch_many(usernames: list[str], since: datetime | None = None
             if pic:
                 _save_image(u, "_avatar", _download(pic))
     return out
+
+
+# --------------------------------------------------------------------------
+# "Who does this participant follow?" (public profiles only, nothing is stored)
+# --------------------------------------------------------------------------
+class FollowingUnavailable(Exception):
+    pass
+
+
+def following(username: str) -> list[dict]:
+    """The accounts a public profile follows: [{username, full_name, is_private}].
+    The list is returned to the participant's browser only; it is not written to the database."""
+    if config.SCRAPER_MODE == "demo":
+        return demo_following(username)
+    if not (config.APIFY_TOKEN and config.APIFY_FOLLOWING_ACTOR):
+        raise FollowingUnavailable("Loading the accounts you follow is not switched on.")
+    left = apify_budget_left()
+    if left is not None and left <= 0:
+        raise FollowingUnavailable("We couldn't load the accounts you follow right now. Please try again later.")
+    payload = json.loads(config.APIFY_FOLLOWING_INPUT.replace("{username}", username))
+    try:
+        r = requests.post(APIFY_URL.format(actor=config.APIFY_FOLLOWING_ACTOR.replace("/", "~")),
+                          params={"format": "json", "clean": "true", "timeout": 280}, json=payload, timeout=320,
+                          headers={"Authorization": f"Bearer {config.APIFY_TOKEN}"})
+        items = r.json() if r.ok else None
+    except (requests.RequestException, ValueError) as e:
+        log.warning("following lookup failed: %s", type(e).__name__)
+        items = None
+    if not isinstance(items, list):
+        if items is None and "r" in locals():
+            log.warning("following lookup: Apify answered %s: %s", r.status_code, r.text[:300])
+        raise FollowingUnavailable("We couldn't load the accounts you follow right now. Please try again later.")
+    add_usage(len(items))  # counts against APIFY_MONTHLY_POST_LIMIT like posts do
+    out, seen = [], set()
+    for it in items:
+        if not isinstance(it, dict) or it.get("error"):
+            continue
+        u = str(next((it[k] for k in ("username", "userName", "user_name") if it.get(k)), "")).lower().lstrip("@")
+        if not USERNAME_RE.match(u) or u == username or u in seen:
+            continue
+        seen.add(u)
+        name = next((it[k] for k in ("full_name", "fullName", "name") if it.get(k)), "")
+        private = next((it[k] for k in ("is_private", "isPrivate", "private") if k in it), False)
+        out.append({"username": u, "full_name": str(name), "is_private": bool(private)})
+    if not out:
+        raise FollowingUnavailable("We found no accounts. Is your profile public?")
+    return out
+
+
+def demo_following(username: str) -> list[dict]:
+    rnd = random.Random(sum(ord(c) for c in username))
+    first = ["anna", "erik", "maja", "johan", "sara", "lars", "elin", "oskar", "lisa", "nils", "ida", "karl"]
+    last = ["svensson", "lind", "berg", "holm", "nyberg", "ek", "dahl", "strom"]
+    names = sorted({f"{rnd.choice(first)}.{rnd.choice(last)}" for _ in range(30)})
+    return [{"username": u, "full_name": u.replace(".", " ").title(), "is_private": rnd.random() < 0.25} for u in names]
 
 
 # --------------------------------------------------------------------------

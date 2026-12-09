@@ -9,7 +9,7 @@ or on a daily / weekly / monthly schedule.
 React (Vite) ──/api──▶ FastAPI ──▶ SQLite (users, magazines, post cache, issues)
                          │
                          ├─ background worker ─▶ Apify (hosted scraper) or Instaloader (public profiles)
-                         ├─ Claude API ─▶ post labels + relevance to the participant's description
+                         ├─ OpenAI / Groq / Claude ─▶ post labels + relevance to the participant's description
                          └─ Playwright/Chromium ─▶ HTML print template ─▶ PDF + thumbnail
 ```
 
@@ -29,8 +29,8 @@ Chromium) and builds the frontend. Later runs start in a few seconds.
   can try the whole flow offline. For real public Instagram profiles set `SCRAPER_MODE=apify`
   (recommended, see [Collecting posts with Apify](#collecting-posts-with-apify)) or `instaloader`.
   Real data also needs `PARTICIPANT_CODES`, otherwise the server refuses to start.
-* Put a free Groq key in `GROQ_API_KEY` (https://console.groq.com/keys) to switch on AI labelling and relevance,
-  or an Anthropic key in `ANTHROPIC_API_KEY`.
+* Put an OpenAI key in `OPENAI_API_KEY` to switch on AI labelling and relevance, or a free Groq key
+  in `GROQ_API_KEY` (https://console.groq.com/keys), or an Anthropic key in `ANTHROPIC_API_KEY`.
   Without a key the app falls back to keyword matching and tells the participant so.
 * `./start.sh --dev` runs the backend with auto-reload and the Vite dev server on http://localhost:5173.
 
@@ -128,7 +128,24 @@ Add the creators a few hours before the session, so everything has loaded when p
 * Private or unknown profiles are shown as such in the UI. Only the last 40 days / 4 posts (`POSTS_PER_CREATOR`)
   are kept per creator.
 
-### Understanding posts (`backend/app/llm.py`)
+### "Pick from the accounts you follow" (`scraper.following`, `POST /api/magazines/{id}/following`)
+* Optional, next to adding creators by hand. A participant whose own profile is public types their
+  username, and an Apify Actor (`APIFY_FOLLOWING_ACTOR`) lists the accounts it follows. They tick
+  the ones they want; private accounts are counted but can't be picked.
+* No Instagram login, no password or session of the participant's. GDPR: the list is sent to the
+  participant's browser and never written to the database; only the accounts they add become
+  subscriptions. One lookup per participant per minute; each result counts against
+  `APIFY_MONTHLY_POST_LIMIT` like posts do.
+* Following-list Actors are made by the community and differ in input. Pick one that needs no
+  cookies, then set `APIFY_FOLLOWING_INPUT` to its input with `{username}` in place of the name.
+  The answer is read leniently (`username`, `full_name`/`fullName`, `is_private`/`isPrivate`).
+* In demo mode the list is made up, so the flow can be tried offline.
+
+### Understanding posts (`backend/app/llm.py`, `chat.py`)
+* Provider: OpenAI if `OPENAI_API_KEY` is set, else Groq, else Claude (`LLM_PROVIDER` forces one).
+  OpenAI and Groq share `chat.py` (both use the chat-completions API with a strict JSON schema);
+  scoring runs in the background and the preview shows how many posts are left.
+  OpenAI's model is `OPENAI_MODEL` (default `gpt-5-mini`, reasoning effort `low`).
 * **Labels (once per post, shared):** the AI returns the kind of post (photo, text, shared),
   whether it is sponsored, which topics apply (`backend/app/topics.py`) and a short description.
 * **Relevance (per participant description, cached by its hash):** a text-only request scores
@@ -176,6 +193,11 @@ thumbnail of page 1 for the dashboard.
 * `PARTICIPANT_CODES=P01,P02,…` restricts who can log in. It is required with real Instagram data
   (`ALLOW_OPEN_LOGIN=true` overrides this for a private test). Prefer codes that are hard to
   guess; after 30 wrong codes from one address in 15 minutes, logins from it wait 15 minutes.
+* `TEST_CODES=TEST1,…,TEST10` (the default) are test accounts for trying the flow back to back: logging in with
+  one deletes everything it had (magazines, creators, issues and their files) and starts with an empty
+  magazine; Settings also has a "Clear test account" button. They work even with `PARTICIPANT_CODES`.
+  Scraped posts stay cached, so a new test doesn't wait for Instagram. Give each tester their own
+  code: two people on one code wipe each other.
 * `ADMIN_KEY=…` enables `GET /api/admin/export` (header `X-Admin-Key: …`): every participant's
   preferences, creators, ranks and the list of posts (with scores) in each issue, as JSON.
   `GET /api/admin/backup` downloads the newest database copy.

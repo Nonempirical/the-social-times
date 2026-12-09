@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { useUser } from '../App.jsx'
 import Back from '../components/Back.jsx'
 import Select from '../components/Select.jsx'
 import PagePreview from '../components/PagePreview.jsx'
 import SaveBar from '../components/SaveBar.jsx'
-import { t } from '../i18n.js'
+import { getLang, t } from '../i18n.js'
 
 const FONTS = ['Garamond', 'Times New Roman', 'Arial', 'Roboto', 'Atkinson Hyperlegible']
 
@@ -18,6 +19,8 @@ export default function Account() {
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
   const [magId, setMagId] = useState(null)
+  const [clearing, setClearing] = useState(false)
+  const nav = useNavigate()
   useEffect(() => {
     api('/magazines').then((m) => setMagId(m[0]?.id))
   }, [])
@@ -27,6 +30,18 @@ export default function Account() {
     setUser(u)
     setMsg('Saved.')
     setTimeout(() => setMsg(''), 2000)
+  }
+
+  const clear = async () => {
+    if (!window.confirm(t('Delete everything in {code} and start a new test?', { code: user.code }))) return
+    setClearing(true)
+    try {
+      await api('/me/reset', { method: 'POST' })
+      setUser(await api('/me', { method: 'PUT', body: { lang: getLang() } })) // keep the language printed issues use
+      nav('/')
+    } finally {
+      setClearing(false)
+    }
   }
 
   const deleteAll = async () => {
@@ -86,6 +101,13 @@ export default function Account() {
               <button className="btn" onClick={logout}>{t('Log out')}</button>
             </div>
           </section>
+          {user.test && (
+            <section className="card">
+              <h2>{t('Test account')}</h2>
+              <p className="hint">{t('This account is for testing. It starts empty every time someone logs in with {code}, and you can clear it here to run the next test.', { code: user.code })}</p>
+              <button className="btn danger" onClick={clear} disabled={clearing}>{t('Clear test account')}</button>
+            </section>
+          )}
           <section className="card">
             <h2>{t('Your data')}</h2>
             <p className="hint">{t('Deletes your settings, your magazines and every printed issue. This cannot be undone.')}</p>
