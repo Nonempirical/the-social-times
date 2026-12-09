@@ -193,7 +193,7 @@ thumbnail of page 1 for the dashboard.
 * `PARTICIPANT_CODES=P01,P02,…` restricts who can log in. It is required with real Instagram data
   (`ALLOW_OPEN_LOGIN=true` overrides this for a private test). Prefer codes that are hard to
   guess; after 30 wrong codes from one address in 15 minutes, logins from it wait 15 minutes.
-* `TEST_CODES=TEST1,TEST2,TEST3` are test accounts for trying the flow back to back: logging in with
+* `TEST_CODES=TEST1,…,TEST10` (the default) are test accounts for trying the flow back to back: logging in with
   one deletes everything it had (magazines, creators, issues and their files) and starts with an empty
   magazine; Settings also has a "Clear test account" button. They work even with `PARTICIPANT_CODES`.
   Scraped posts stay cached, so a new test doesn't wait for Instagram. Give each tester their own

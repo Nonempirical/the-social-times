@@ -119,4 +119,4 @@ SECRET_KEY = _secret()
 
 # Test accounts start empty at every login and can be cleared from Settings, so testers can run
 # the study flow several times in a row. Empty = no test accounts.
-TEST_CODES = {c.strip().upper() for c in os.getenv("TEST_CODES", "TEST1,TEST2,TEST3").split(",") if c.strip()}
+TEST_CODES = {c.strip().upper() for c in os.getenv("TEST_CODES", ",".join(f"TEST{i}" for i in range(1, 11))).split(",") if c.strip()}
