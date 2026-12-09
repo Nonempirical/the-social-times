@@ -62,6 +62,7 @@ class Worker:
                    "paused_until": self.paused_until.isoformat() if self.paused_until else None}
         if config.SCRAPER_MODE == "apify":
             out["apify"] = {"results_this_month": scraper.usage_this_month(),
+                            "following_results_this_month": scraper.usage_this_month("following"),
                             "monthly_limit": config.APIFY_MONTHLY_POST_LIMIT or None,
                             "results_type": config.APIFY_RESULTS_TYPE}
         return out

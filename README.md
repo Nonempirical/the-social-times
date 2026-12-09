@@ -134,8 +134,9 @@ Add the creators a few hours before the session, so everything has loaded when p
   the ones they want; private accounts are counted but can't be picked.
 * No Instagram login, no password or session of the participant's. GDPR: the list is sent to the
   participant's browser and never written to the database; only the accounts they add become
-  subscriptions. One lookup per participant per minute; each result counts against
-  `APIFY_MONTHLY_POST_LIMIT` like posts do.
+  subscriptions. One lookup per participant per minute. Its results are counted separately
+  (`following_results_this_month` in `/api/status`), so they never use up `APIFY_MONTHLY_POST_LIMIT`;
+  the size of one lookup is capped by `maxItems` in `APIFY_FOLLOWING_INPUT`.
 * Following-list Actors are made by the community and differ in input. Pick one that needs no
   cookies, then set `APIFY_FOLLOWING_INPUT` to its input with `{username}` in place of the name.
   The answer is read leniently (`username`, `full_name`/`fullName`, `is_private`/`isPrivate`).

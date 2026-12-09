@@ -235,15 +235,17 @@ def _month() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-def usage_this_month() -> int:
-    r = q1("SELECT results FROM usage WHERE month=?", (_month(),))
+def usage_this_month(kind: str = "") -> int:
+    """Billed results this month: posts and profiles (kind ""), or following-list lookups ("following")."""
+    r = q1("SELECT results FROM usage WHERE month=?", (_month() + (f"-{kind}" if kind else ""),))
     return r["results"] if r else 0
 
 
-def add_usage(n: int) -> None:
+def add_usage(n: int, kind: str = "") -> None:
     if n:
         ex("INSERT INTO usage(month, results) VALUES (?, ?)"
-           " ON CONFLICT(month) DO UPDATE SET results = results + excluded.results", (_month(), n))
+           " ON CONFLICT(month) DO UPDATE SET results = results + excluded.results",
+           (_month() + (f"-{kind}" if kind else ""), n))
 
 
 def results_per_profile() -> int:
@@ -404,9 +406,6 @@ def following(username: str) -> list[dict]:
         return demo_following(username)
     if not (config.APIFY_TOKEN and config.APIFY_FOLLOWING_ACTOR):
         raise FollowingUnavailable("Loading the accounts you follow is not switched on.")
-    left = apify_budget_left()
-    if left is not None and left <= 0:
-        raise FollowingUnavailable("We couldn't load the accounts you follow right now. Please try again later.")
     payload = json.loads(config.APIFY_FOLLOWING_INPUT.replace("{username}", username))
     try:
         r = requests.post(APIFY_URL.format(actor=config.APIFY_FOLLOWING_ACTOR.replace("/", "~")),
@@ -420,7 +419,9 @@ def following(username: str) -> list[dict]:
         if items is None and "r" in locals():
             log.warning("following lookup: Apify answered %s: %s", r.status_code, r.text[:300])
         raise FollowingUnavailable("We couldn't load the accounts you follow right now. Please try again later.")
-    add_usage(len(items))  # counts against APIFY_MONTHLY_POST_LIMIT like posts do
+    # Counted on its own: one lookup can return thousands of accounts, and that must never use up
+    # the monthly limit for posts (which would stop all collection). Size is capped by the Actor input.
+    add_usage(len(items), "following")
     out, seen = [], set()
     for it in items:
         if not isinstance(it, dict) or it.get("error"):
