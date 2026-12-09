@@ -146,7 +146,7 @@ Add the creators a few hours before the session, so everything has loaded when p
 * Provider: OpenAI if `OPENAI_API_KEY` is set, else Groq, else Claude (`LLM_PROVIDER` forces one).
   OpenAI and Groq share `chat.py` (both use the chat-completions API with a strict JSON schema);
   scoring runs in the background and the preview shows how many posts are left.
-  OpenAI's model is `OPENAI_MODEL` (default `gpt-5-mini`, reasoning effort `low`).
+  OpenAI's model is `OPENAI_MODEL` (default `gpt-5.4-mini`, reasoning effort `low`).
 * **Labels (once per post, shared):** the AI returns the kind of post (photo, text, shared),
   whether it is sponsored, which topics apply (`backend/app/topics.py`) and a short description.
 * **Relevance (per participant description, cached by its hash):** a text-only request scores
