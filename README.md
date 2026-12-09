@@ -144,7 +144,7 @@ change under "What matters most… (advanced)":
 
 | component | meaning |
 |---|---|
-| creator priority | place in the participant's priority list of creators (top = 1, bottom = 0, evenly spread); they drag the cards to reorder |
+| creator level | the level the participant drags each creator into: 5 always, 4 often, 3 normal, 2 sometimes, 1 rarely (0.9, 0.7, 0.5, 0.3, 0.1); the place within a level adds or subtracts up to 0.08, so it breaks ties but never beats a higher level |
 | relevance | Claude's score against the participant's own words |
 | importance | max of the ticked importance filters (high engagement, or a topic such as life events, news or sports) |
 | engagement | percentile of likes + 3×comments *within that creator's own posts*, so a grandchild with 30 likes competes fairly with a celebrity |
@@ -153,7 +153,7 @@ change under "What matters most… (advanced)":
 Hard filters: content types switched off (globally or per creator), and posts the description
 clearly excludes (relevance < 0.15). Each further post from the same creator is multiplied by
 0.8, so one account can't fill the issue, and a participant can cap any creator at 1–4 posts per
-issue ("Max" on the creator's card). New creators join at the bottom of the list. If the window (day/week/month) has too few posts it is
+issue ("Max" on the creator's card). New creators join at the bottom of level 3 (normal). If the window (day/week/month) has too few posts it is
 widened up to 3×. The full preference JSON is stored in `magazines.prefs`; the editor shows the
 score breakdown and the reason for every post, including the ones left out.
 
@@ -194,7 +194,7 @@ thumbnail of page 1 for the dashboard.
 | `GET/PUT /api/me` | name, email, text size, typography |
 | `GET/POST /api/magazines`, `GET/PUT/DELETE /api/magazines/{id}` | magazine settings + prefs |
 | `POST /api/magazines/{id}/subscriptions` `{username}` | add creator (starts fetching) |
-| `PUT /api/magazines/{id}/order` `{ids}` | priority list of creators, highest first |
+| `PUT /api/magazines/{id}/order` `{items: [{id, rank}]}` | each creator's level (1–5) and the order within the levels, top first |
 | `PUT/DELETE /api/subscriptions/{id}`, `POST …/refresh` | max posts per issue, group, per-creator content types |
 | `POST /api/magazines/{id}/page` | live A4 page, with the score breakdown of every candidate |
 | `POST /api/magazines/{id}/issues` | generate an issue now |

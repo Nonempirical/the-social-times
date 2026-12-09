@@ -19,6 +19,8 @@ const WEIGHTS = [
   ['recency', 'How recent'],
 ]
 const MAX_POSTS = [0, 1, 2, 3, 4] // 0 = no limit
+const LEVELS = [5, 4, 3, 2, 1]
+const RANK_LABELS = { 1: 'rarely', 2: 'sometimes', 3: 'normal', 4: 'often', 5: 'always' }
 const STATUS = {
   queued: 'waiting to fetch…',
   fetching: 'fetching posts…',
@@ -132,28 +134,37 @@ export default function MagazineEdit() {
       setErr(e.message)
     }
   }
-  // priority list: shown in the new order at once, then saved
-  const saveOrder = (ids) => {
-    const byId = Object.fromEntries(mag.subscriptions.map((s) => [s.id, s]))
-    setMag({ ...mag, subscriptions: ids.map((i) => byId[i]) })
+  // creators sit in five levels (5 always … 1 rarely); the order within a level breaks ties
+  const lanesOf = (subs) => Object.fromEntries(LEVELS.map((r) => [r, subs.filter((s) => s.rank === r)]))
+  const saveLanes = (lanes) => {
+    const subscriptions = LEVELS.flatMap((r) => lanes[r].map((s) => ({ ...s, rank: r })))
+    setMag({ ...mag, subscriptions }) // show it at once, then save
     return attempt(async () => {
-      setMag(await api(`/magazines/${id}/order`, { method: 'PUT', body: { ids } }))
+      setMag(await api(`/magazines/${id}/order`, { method: 'PUT', body: { items: subscriptions.map((s) => ({ id: s.id, rank: s.rank })) } }))
       setPreviewKey((k) => k + 1)
     })
   }
-  const move = (sub, delta) => {
-    const ids = mag.subscriptions.map((s) => s.id)
-    const from = ids.indexOf(sub.id)
-    const to = from + delta
-    if (to < 0 || to >= ids.length) return
-    ;[ids[from], ids[to]] = [ids[to], ids[from]]
-    saveOrder(ids)
+  // ↑ / ↓: within the level, and past its first or last place into the next level
+  const move = (sub, up) => {
+    const lanes = lanesOf(mag.subscriptions)
+    const lane = lanes[sub.rank]
+    const i = lane.findIndex((s) => s.id === sub.id)
+    if (up && i > 0) [lane[i - 1], lane[i]] = [lane[i], lane[i - 1]]
+    else if (!up && i < lane.length - 1) [lane[i + 1], lane[i]] = [lane[i], lane[i + 1]]
+    else if (up && sub.rank < 5) { lane.splice(i, 1); lanes[sub.rank + 1].push(sub) }
+    else if (!up && sub.rank > 1) { lane.splice(i, 1); lanes[sub.rank - 1].unshift(sub) }
+    else return
+    saveLanes(lanes)
   }
-  const moveTo = (dragged, target, side) => {
-    if (dragged === target) return
-    const ids = mag.subscriptions.map((s) => s.id).filter((i) => i !== dragged)
-    ids.splice(ids.indexOf(target) + (side === 'after' ? 1 : 0), 0, dragged)
-    saveOrder(ids)
+  // drag and drop: onto a card (before/after it) or onto an empty part of a level
+  const moveTo = (dragged, at) => {
+    if (dragged === at.id) return
+    const sub = mag.subscriptions.find((s) => s.id === dragged)
+    const lanes = lanesOf(mag.subscriptions.filter((s) => s.id !== dragged))
+    const lane = lanes[at.level]
+    const j = at.id === null ? lane.length : lane.findIndex((s) => s.id === at.id) + (at.side === 'after' ? 1 : 0)
+    lane.splice(j, 0, sub)
+    saveLanes(lanes)
   }
   const updateSub = (sub, body) => attempt(async () => {
     setMag(await api(`/subscriptions/${sub.id}`, { method: 'PUT', body }))
@@ -227,25 +238,28 @@ export default function MagazineEdit() {
 
   const subs = mag.subscriptions
   const groupName = (s) => mag.groups.find((g) => g.id === s.group_id)?.name
-  const creator = (s, i) => (
+  const drop = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (dragId !== null && dropAt) moveTo(dragId, dropAt)
+    setDragId(null)
+    setDropAt(null)
+  }
+  const creator = (s, i, first, last) => (
     <li key={s.id} className={`sub card-sub${dragId === s.id ? ' dragging' : ''}${dropAt?.id === s.id ? ` drop-${dropAt.side}` : ''}`}
-      draggable={subs.length > 1}
+      draggable
       onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(s.id)); setDragId(s.id) }}
       onDragEnd={() => { setDragId(null); setDropAt(null) }}
       onDragOver={(e) => {
         if (dragId === null) return
         e.preventDefault()
+        e.stopPropagation()
         const r = e.currentTarget.getBoundingClientRect()
-        setDropAt({ id: s.id, side: e.clientY < r.top + r.height / 2 ? 'before' : 'after' })
+        setDropAt({ id: s.id, level: s.rank, side: e.clientY < r.top + r.height / 2 ? 'before' : 'after' })
       }}
-      onDrop={(e) => {
-        e.preventDefault()
-        if (dragId !== null && dropAt) moveTo(dragId, dropAt.id, dropAt.side)
-        setDragId(null)
-        setDropAt(null)
-      }}>
+      onDrop={drop}>
       <div className="sub-row">
-        {subs.length > 1 && <span className="drag-handle" aria-hidden title={t('Drag to reorder')}>⠿</span>}
+        <span className="drag-handle" aria-hidden title={t('Drag to another level, or up and down')}>⠿</span>
         <span className="place" aria-label={t('Priority {n}', { n: i + 1 })}>{i + 1}</span>
         <div className="sub-who">
           <Avatar src={s.avatar_url} />
@@ -258,14 +272,12 @@ export default function MagazineEdit() {
         <Select className="rank" aria-label={t('Most posts per issue from @{u}', { u: s.username })} value={s.max_posts || 0}
           onChange={(v) => updateSub(s, { max_posts: v })}
           options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />
-        {subs.length > 1 && (
-          <span className="move">
-            <button className="btn icon" disabled={i === 0} onClick={() => move(s, -1)}
-              aria-label={t('Move @{u} up', { u: s.username })} title={t('Move up')}>↑</button>
-            <button className="btn icon" disabled={i === subs.length - 1} onClick={() => move(s, 1)}
-              aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
-          </span>
-        )}
+        <span className="move">
+          <button className="btn icon" disabled={s.rank === 5 && first} onClick={() => move(s, true)}
+            aria-label={t('Move @{u} up', { u: s.username })} title={t('Move up')}>↑</button>
+          <button className="btn icon" disabled={s.rank === 1 && last} onClick={() => move(s, false)}
+            aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
+        </span>
         <button className="btn icon" aria-expanded={openSub === s.id} aria-label={t('Options for @{u}', { u: s.username })} title={t('Options')}
           onClick={() => setOpenSub(openSub === s.id ? null : s.id)}>⋯</button>
       </div>
@@ -371,10 +383,29 @@ export default function MagazineEdit() {
                 <span className="hint">{t('Choose a creator’s group under ⋯.')}</span>
               </div>
             )}
-            {subs.length > 1 && (
-              <p className="hint">{t('Your priority list: creators at the top are shown most. Drag the cards, or use ↑ ↓, to reorder.')}</p>
+            {subs.length > 0 && (
+              <>
+                <p className="hint">{t('How often should each person appear? Drag a card to a level, or use ↑ ↓. Within a level, higher cards win ties.')}</p>
+                {(() => {
+                  const lanes = lanesOf(subs)
+                  let n = 0
+                  return LEVELS.map((r) => (
+                    <section key={r} className={`lane${dropAt?.level === r && dropAt.id === null ? ' drop-lane' : ''}`}
+                      aria-label={`${r} – ${t(RANK_LABELS[r])}`}
+                      onDragOver={(e) => { if (dragId !== null) { e.preventDefault(); setDropAt({ id: null, level: r }) } }}
+                      onDrop={drop}>
+                      <h3 className="lane-head">
+                        <span className="lane-level">{r}</span> {t(RANK_LABELS[r])}
+                        <span className="small muted"> · {lanes[r].length}</span>
+                      </h3>
+                      {lanes[r].length > 0
+                        ? <ol className="subs priority">{lanes[r].map((s, i) => creator(s, n++, i === 0, i === lanes[r].length - 1))}</ol>
+                        : <p className="hint lane-empty">{t('Drag a creator here')}</p>}
+                    </section>
+                  ))
+                })()}
+              </>
             )}
-            <ol className="subs priority">{subs.map(creator)}</ol>
           </section>
 
           <section className="card">

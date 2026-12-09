@@ -3,7 +3,7 @@
 Every post gets five components in 0..1, combined as a weighted mean using the
 participant's weights (their personal "model", stored as JSON in magazines.prefs):
 
-  creator_rank  the creator's place in the participant's priority list (top 1, bottom 0)
+  creator_rank  the creator's level 1-5 (rarely … always), nudged by its place within the level
   engagement    percentile of (likes + 3*comments) within that creator's own posts,
                 so small family accounts are not drowned out by celebrities
   recency       exp decay over the issue window
@@ -51,11 +51,23 @@ def merged_prefs(raw: str | dict | None) -> dict:
     return out
 
 
+LEVEL_SPREAD = 0.08  # how much the place within a level counts (each level is 0.2 wide)
+
+
 def creator_priority(subs: list[dict]) -> dict[str, float]:
-    """Place in the participant's priority list as 0..1: top 1, bottom 0, spread evenly."""
-    order = sorted(subs, key=lambda s: (s.get("position") is None, s.get("position") or 0, s["id"]))
-    n = len(order)
-    return {s["username"]: 1.0 if n == 1 else 1 - i / (n - 1) for i, s in enumerate(order)}
+    """The creator's level (5 always … 1 rarely) as 0..1, nudged by its place within that level.
+
+    Level 1 is centred on 0.1, level 2 on 0.3 … level 5 on 0.9. The first creator in a level gets
+    +0.08, the last -0.08, so the order within a level breaks ties but never beats a higher level."""
+    out = {}
+    for level in range(1, 6):
+        lane = sorted((s for s in subs if int(s.get("rank") or 3) == level),
+                      key=lambda s: (s.get("position") is None, s.get("position") or 0, s["id"]))
+        n = len(lane)
+        for i, s in enumerate(lane):
+            nudge = 0.0 if n == 1 else LEVEL_SPREAD * (1 - 2 * i / (n - 1))
+            out[s["username"]] = round(0.1 + 0.2 * (level - 1) + nudge, 4)
+    return out
 
 
 def slots_for(page_limit: int) -> int:
