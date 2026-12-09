@@ -133,6 +133,10 @@ thumbnail of page 1 for the dashboard.
 ## For the study
 
 * `PARTICIPANT_CODES=P01,P02,…` restricts who can log in (empty = any code).
+* `TEST_CODES=TEST1,TEST2,TEST3` are test accounts for trying the flow back to back: logging in with
+  one deletes everything it had (magazines, creators, issues and their files) and starts with an empty
+  magazine; Settings also has a "Clear test account" button. Scraped posts stay cached, so a new test
+  doesn't wait for Instagram. Give each tester their own code: two people on one code wipe each other.
 * `ADMIN_KEY=…` enables `GET /api/admin/export?key=…`: every participant's preferences, creators,
   ranks and the list of posts (with scores) in each issue, as JSON.
 * `AUTO_ISSUE=true` makes scheduled issues by itself; "Print an issue now" always works.

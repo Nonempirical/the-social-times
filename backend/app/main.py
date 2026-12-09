@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import shutil
 import time
 from contextlib import asynccontextmanager
 
@@ -50,20 +51,32 @@ def login(body: LoginIn):
     code = body.code.strip().upper()
     if not CODE_RE.match(code):
         raise HTTPException(400, "Participant codes are 2-20 letters or digits, e.g. P07.")
-    if config.PARTICIPANT_CODES and code not in config.PARTICIPANT_CODES:
+    if config.PARTICIPANT_CODES and code not in config.PARTICIPANT_CODES and code not in config.TEST_CODES:
         raise HTTPException(403, "Unknown participant code.")
     u = q1("SELECT * FROM users WHERE code=?", (code,))
-    if not u:
-        uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
-        ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-           " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(DEFAULT_PREFS),
-                                        now_iso(), now_iso()))
-        u = q1("SELECT * FROM users WHERE id=?", (uid,))
-    return user_public(u)
+    if u and code in config.TEST_CODES:  # every test starts from scratch
+        _wipe_user(u)
+        u = None
+    return user_public(u or _new_user(code))
+
+
+def _new_user(code: str) -> dict:
+    uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
+    ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
+       " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(DEFAULT_PREFS),
+                                    now_iso(), now_iso()))
+    return q1("SELECT * FROM users WHERE id=?", (uid,))
+
+
+def _wipe_user(u: dict):
+    """Everything of one participant: profile, magazines, creators chosen, groups, issues and their files.
+    Scraped posts stay in the shared cache, so the next test doesn't wait for Instagram again."""
+    shutil.rmtree(config.ISSUE_DIR / f"user{u['id']}", ignore_errors=True)
+    ex("DELETE FROM users WHERE id=?", (u["id"],))  # magazines, subscriptions, groups, issues cascade
 
 
 def user_public(u: dict) -> dict:
-    return {k: u[k] for k in ("code", "name", "email", "text_size", "font", "lang")}
+    return {k: u[k] for k in ("code", "name", "email", "text_size", "font", "lang")} | {"test": u["code"] in config.TEST_CODES}
 
 
 class MeIn(BaseModel):
@@ -77,6 +90,15 @@ class MeIn(BaseModel):
 @app.get("/api/me")
 def me(u=Depends(current_user)):
     return user_public(u)
+
+
+@app.post("/api/me/reset")
+def reset_me(u=Depends(current_user)):
+    """Clear a test account and start again with an empty magazine."""
+    if u["code"] not in config.TEST_CODES:
+        raise HTTPException(403, "Only test accounts can be cleared.")
+    _wipe_user(u)
+    return user_public(_new_user(u["code"]))
 
 
 @app.put("/api/me")

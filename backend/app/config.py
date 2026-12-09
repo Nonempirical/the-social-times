@@ -88,3 +88,6 @@ MAX_PER_CREATOR_PENALTY = _float("DIVERSITY_PENALTY", 0.8)  # score x0.8 per ext
 # Comma separated list (e.g. P01,P02,...). Empty = any code is accepted.
 PARTICIPANT_CODES = {c.strip().upper() for c in os.getenv("PARTICIPANT_CODES", "").split(",") if c.strip()}
 ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()  # enables /api/admin/export
+# Test accounts start empty at every login and can be cleared from Settings, so testers can run
+# the study flow several times in a row. Empty = no test accounts.
+TEST_CODES = {c.strip().upper() for c in os.getenv("TEST_CODES", "TEST1,TEST2,TEST3").split(",") if c.strip()}
