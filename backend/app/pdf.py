@@ -67,7 +67,12 @@ body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webki
 FIT_JS = """
 () => {
   for (const el of document.querySelectorAll('.cap')) {
-    if (el.scrollHeight <= el.clientHeight + 1) continue;
+    if (el.scrollHeight <= el.clientHeight + 1) continue;  // fits: printed exactly as posted
+    if (el.dataset.short !== undefined) {   // too long: first the cleaned-up version (see clean_caption)
+      el.textContent = el.dataset.short;
+      delete el.dataset.short;
+      if (el.scrollHeight <= el.clientHeight + 1) continue;
+    }
     let words = el.textContent.split(/\\s+/);
     let lo = 0, hi = words.length;
     while (lo < hi) {                      // binary search the longest prefix that fits
@@ -125,7 +130,9 @@ _LINK_IN_BIO = re.compile(r"link (?:is )?(?:in|i) (?:my |the |der |min )?bio\b|l
 
 
 def clean_caption(text: str) -> str:
-    """Shortens a caption for print without changing its words:
+    """Shortens a caption for print without changing its words. Only used when the caption
+    doesn't fit its box (FIT_JS); a caption that fits is printed as posted.
+    Removes, in that case:
     hashtag-only lines and trailing hashtags, "link in bio" sentences, spacer lines and runs of
     empty lines are removed, and rows of more than 3 emoji are cut to 3. Mentions are kept."""
     lines = []
@@ -140,7 +147,13 @@ def clean_caption(text: str) -> str:
 
 
 def _caption(p: dict) -> str:
-    return html.escape(clean_caption(p.get("caption") or "") or p.get("description") or "")
+    """The caption box: the text as posted, plus the cleaned-up version for when it doesn't fit."""
+    original = (p.get("caption") or "").strip()
+    if not original:
+        return f'<div class="cap">{html.escape(p.get("description") or "")}</div>'
+    short = clean_caption(original) or p.get("description") or ""
+    extra = f' data-short="{html.escape(short)}"' if short != original else ""
+    return f'<div class="cap"{extra}>{html.escape(original)}</div>'
 
 
 def _tags(p: dict, lang: str) -> str:
@@ -165,7 +178,7 @@ def _card(p: dict | None, lang: str) -> str:
     return (f'<div class="card{"" if img else " noimg"}">{imgtag}'
             f'<div class="who">{_ava(p)}{html.escape(p["full_name"])}{_tags(p, lang)}</div>'
             f'<div class="meta">@{html.escape(p["username"])} · {_date(p["taken_at"], lang)}</div>'
-            f'<div class="cap">{_caption(p)}</div></div>')
+            f'{_caption(p)}</div>')
 
 
 def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_start: str, window_end: str) -> str:
@@ -188,7 +201,7 @@ def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_s
                      + f'<div class="txt"><div class="label">{L["top"]}{_tags(hero, lang)}</div>'
                        f'<h2>{_ava(hero)}{html.escape(hero["full_name"])}</h2>'
                        f'<div class="meta">@{html.escape(hero["username"])} · {_date(hero["taken_at"], lang)}</div>'
-                       f'<div class="cap">{_caption(hero)}</div></div></div>')
+                       f'{_caption(hero)}</div></div>')
     else:
         hero_html = f'<div class="hero noimg"><div class="empty">{L["empty"]}</div></div>'
     first = rest[:FIRST_PAGE_SLOTS - 1]
