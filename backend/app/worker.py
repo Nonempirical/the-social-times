@@ -19,6 +19,12 @@ from . import chat, config, issues, llm, scraper
 from .db import backup, ex, jload, parse_dt, q, q1, tx
 
 log = logging.getLogger("worker")
+
+
+def _short(e: Exception) -> str:
+    return (str(e) or type(e).__name__).splitlines()[0][:120]
+
+
 PAUSED_MSG = "Collection is paused because this month's limit is reached. Already loaded posts are still printed."
 
 
@@ -31,14 +37,16 @@ class Worker:
         self.last_fetch_at = 0.0
         self._stop = False
         self.avatar_tried: set[str] = set()
-        self.failed_at: dict[str, float] = {}  # private/missing/failed profiles are retried hourly, not every minute
+        self.retry_at: dict[str, float] = {}  # failed profiles wait before the next try (private/missing: 1 h, errors: 10 min)
+        self.tries: dict[str, int] = {}  # timeouts in a row per profile
+        self.batch_cap = 0  # after a timeout: smaller Apify runs for a while (0 = APIFY_BATCH)
         self.issue_failed_at: dict[int, float] = {}  # magazines whose automatic issue failed: retried hourly
         self.maintained_on = ""
 
     # ---- queue -----------------------------------------------------------
     def enqueue(self, username: str, force: bool = False, front: bool = False):
         row = q1("SELECT * FROM creators WHERE username=?", (username,))
-        if not force and time.time() - self.failed_at.get(username, 0) < 3600:
+        if not force and time.time() < self.retry_at.get(username, 0):
             return False
         if row is None:
             ex("INSERT INTO creators(username, status) VALUES (?, 'queued')", (username,))
@@ -97,8 +105,16 @@ class Worker:
             return 1
         left = scraper.apify_budget_left()
         if left is None:
-            return config.APIFY_BATCH
-        return min(config.APIFY_BATCH, left // scraper.results_per_profile())
+            return self._cap(config.APIFY_BATCH)
+        return self._cap(min(config.APIFY_BATCH, left // scraper.results_per_profile()))
+
+    def _cap(self, n: int) -> int:
+        return min(n, self.batch_cap) if self.batch_cap and n else n
+
+    def _failed(self, username: str, status: str, msg: str, wait_s: int):
+        self.retry_at[username] = time.time() + wait_s
+        self.tries.pop(username, None)
+        scraper.mark(username, status, msg)
 
     def _fetch_loop(self):
         while not self._stop:
@@ -129,11 +145,11 @@ class Worker:
                 else:
                     self._polite_wait()
                     self._fetch_one(batch[0])
-            except Exception:
+            except Exception as e:
                 log.exception("fetch failed for %s", ", ".join(batch))
                 for u in batch:
-                    self.failed_at[u] = time.time()
-                    scraper.mark(u, "error", "Unexpected error while fetching. Will retry later.")
+                    if (q1("SELECT status FROM creators WHERE username=?", (u,)) or {}).get("status") == "fetching":
+                        self._failed(u, "error", f"Couldn't fetch ({_short(e)}). Retrying in 10 minutes.", 600)
             finally:
                 with self.cv:
                     self.current = []
@@ -160,8 +176,7 @@ class Worker:
         try:
             full_name, posts, source = scraper.fetch(username)
         except scraper.ProfileUnavailable as e:
-            scraper.mark(username, e.status, str(e))
-            self.failed_at[username] = time.time()
+            self._failed(username, e.status, str(e), 3600)
             return
         except scraper.RateLimited as e:
             self._pause(config.RATE_LIMIT_PAUSE_MIN)
@@ -200,15 +215,46 @@ class Worker:
                 self._pause(360)
                 self._requeue([u for u in batch if u in users or u in known], "paused", PAUSED_MSG)
                 return
-            for u in users:
-                res = results[u]
-                if isinstance(res, scraper.ProfileUnavailable):
-                    scraper.mark(u, res.status, str(res))
-                    self.failed_at[u] = time.time()
+            except scraper.Transient as e:
+                self._timed_out(users, e)
+                continue
+            if len(users) >= self._cap(config.APIFY_BATCH) and self.batch_cap:
+                self.batch_cap += 1  # it worked: grow back slowly
+                if self.batch_cap >= config.APIFY_BATCH:
+                    self.batch_cap = 0
+            for u in users:  # one broken profile must not fail the others
+                self.tries.pop(u, None)
+                try:
+                    res = results[u]
+                    if isinstance(res, scraper.ProfileUnavailable):
+                        self._failed(u, res.status, str(res), 3600 if res.status in ("private", "not_found") else 600)
+                        continue
+                    full_name, posts = res
+                    new = scraper.store(u, full_name, posts, "instagram")
+                except Exception as e:
+                    log.exception("storing @%s failed", u)
+                    self._failed(u, "error", f"Couldn't fetch ({_short(e)}). Retrying in 10 minutes.", 600)
                     continue
-                full_name, posts = res
-                new = scraper.store(u, full_name, posts, "instagram")
-                self._label_new(u, len(posts), new)
+                try:
+                    self._label_new(u, len(posts), new)
+                except Exception:  # the posts are in; labels fall back to the heuristic later
+                    log.exception("labelling @%s failed", u)
+
+    def _timed_out(self, users: list[str], e: Exception):
+        """Smaller runs next time; each profile is retried right away, up to 3 times in a row."""
+        log.warning("Apify run for %d profiles failed (%s); retrying in smaller runs", len(users), e)
+        self.batch_cap = max(1, len(users) // 2)
+        again = []
+        for u in users:
+            self.tries[u] = self.tries.get(u, 0) + 1
+            if self.tries[u] >= 3:
+                self._failed(u, "error", f"Couldn't fetch ({_short(e)}). Retrying in 10 minutes.", 600)
+            else:
+                again.append(u)
+        if again:
+            self._requeue(again, "queued", "Taking longer than usual. Retrying automatically.")
+        if "memory" in str(e).lower():
+            self._pause(2)
 
     def _backfill_avatar(self):
         """At most one profile picture per minute, and only while nothing else is being fetched."""

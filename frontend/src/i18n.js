@@ -237,6 +237,8 @@ const TEXTS = {
   'Instagram asked us to slow down. Retrying automatically.': ['Instagram bad oss sakta ner. Vi försöker igen automatiskt.', 'Instagram bittet um eine Pause. Wir versuchen es automatisch erneut.'],
   'Unexpected error while fetching. Will retry later.': ['Oväntat fel vid hämtning. Vi försöker igen senare.', 'Unerwarteter Fehler beim Laden. Wir versuchen es später erneut.'],
   "Couldn't load this profile. Will retry later.": ['Profilen kunde inte hämtas. Vi försöker igen senare.', 'Das Profil konnte nicht geladen werden. Wir versuchen es später erneut.'],
+  'Taking longer than usual. Retrying automatically.': ['Det tar längre tid än vanligt. Vi försöker igen automatiskt.', 'Das dauert länger als üblich. Wir versuchen es automatisch erneut.'],
+  "Couldn't fetch ({x}). Retrying in 10 minutes.": ['Kunde inte hämta ({x}). Vi försöker igen om 10 minuter.', 'Konnte nicht geladen werden ({x}). Neuer Versuch in 10 Minuten.'],
   'Retrying automatically.': ['Vi försöker igen automatiskt.', 'Wir versuchen es automatisch erneut.'],
   'Collection is paused because this month\'s limit is reached. Already loaded posts are still printed.': ['Hämtningen är pausad eftersom månadens gräns är nådd. Redan hämtade inlägg skrivs fortfarande ut.', 'Das Laden ist pausiert, weil das Limit für diesen Monat erreicht ist. Bereits geladene Beiträge werden weiter gedruckt.'],
   'Too many wrong codes. Please wait 15 minutes and try again.': ['För många felaktiga koder. Vänta 15 minuter och försök igen.', 'Zu viele falsche Codes. Bitte warte 15 Minuten und versuche es erneut.'],
@@ -278,8 +280,8 @@ export function t(text, values = {}) {
 }
 
 // Server messages with a name or word list inside.
-const PATTERNS = ['@{x} is already in this magazine.', 'Still loading posts from {x}.', 'mentions {x}', 'you excluded {x}', 'at most {x} posts from this creator per issue']
-  .map((p) => [p, new RegExp(`^${p.replace(/\./g, '\\.').replace('{x}', '(.+)')}$`)])
+const PATTERNS = ['@{x} is already in this magazine.', 'Still loading posts from {x}.', 'mentions {x}', 'you excluded {x}', 'at most {x} posts from this creator per issue', "Couldn't fetch ({x}). Retrying in 10 minutes."]
+  .map((p) => [p, new RegExp(`^${p.replace(/[.()]/g, '\\$&').replace('{x}', '(.+)')}$`)])
 export function tServer(msg) {
   if (!msg || TEXTS[msg]) return t(msg || '')
   if (msg.includes('; ')) return msg.split('; ').map(tServer).join('; ')

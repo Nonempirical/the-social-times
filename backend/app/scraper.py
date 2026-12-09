@@ -36,6 +36,10 @@ class ProfileUnavailable(Exception):
         self.status = status
 
 
+class Transient(Exception):
+    """The Apify run timed out, the connection dropped or Apify had a hiccup: worth retrying soon."""
+
+
 class CollectionPaused(Exception):
     """The scraping service's credit or our own monthly limit is used up. Already loaded posts still print."""
 
@@ -310,15 +314,20 @@ def _apify_request(usernames: list[str], since: datetime | None) -> list[dict]:
                           params={"format": "json", "clean": "true", "timeout": 280}, json=body, timeout=320,
                           headers={"Authorization": f"Bearer {config.APIFY_TOKEN}"})
     except requests.RequestException as e:
-        raise RuntimeError(f"Apify connection error: {type(e).__name__}") from e
+        raise Transient(f"Apify connection error: {type(e).__name__}") from e
+    text = r.text.lower()
     if r.status_code == 429:
         raise RateLimited("Apify asked us to slow down")
-    if r.status_code in (402, 403) and any(s in r.text.lower() for s in ("limit", "usage", "credit", "plan")):
+    if r.status_code in (402, 403) and "memory" in text:  # too many runs at once, not out of credit
+        raise Transient(f"Apify memory limit reached: {r.text[:200]}")
+    if r.status_code in (402, 403) and any(s in text for s in ("limit", "usage", "credit", "plan")):
         raise CollectionPaused("Apify's monthly credit is used up.")
     if r.status_code == 401:
         raise RuntimeError("Apify rejected APIFY_TOKEN")
     if r.status_code == 408:
-        raise RuntimeError("Apify run took longer than 5 minutes; lower APIFY_BATCH")
+        raise Transient("Apify run took longer than 5 minutes")
+    if r.status_code >= 500:
+        raise Transient(f"Apify error {r.status_code}")
     if not r.ok:
         raise RuntimeError(f"Apify error {r.status_code}: {r.text[:300]}")
     items = r.json()
