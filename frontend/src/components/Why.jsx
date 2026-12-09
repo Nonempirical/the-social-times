@@ -5,7 +5,7 @@ import { t, tServer } from '../i18n.js'
 
 // Same names and order as the sliders under "Advanced: what matters most".
 const FACTORS = [
-  ['creator_rank', 'Who posted it (your ranks)'],
+  ['creator_rank', 'Who posted it (your order)'],
   ['relevance', 'Matches your description'],
   ['importance', 'Importance filters'],
   ['engagement', 'Likes & comments'],

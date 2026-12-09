@@ -12,13 +12,13 @@ import { CONTENT, IMPORTANCE } from '../filters.js'
 import { t, tServer } from '../i18n.js'
 
 const WEIGHTS = [
-  ['creator_rank', 'Who posted it (your ranks)'],
+  ['creator_rank', 'Who posted it (your order)'],
   ['relevance', 'Matches your description'],
   ['importance', 'Importance filters'],
   ['engagement', 'Likes & comments'],
   ['recency', 'How recent'],
 ]
-const RANK_LABELS = { 1: 'rarely', 2: 'sometimes', 3: 'normal', 4: 'often', 5: 'always' }
+const MAX_POSTS = [0, 1, 2, 3, 4] // 0 = no limit
 const STATUS = {
   queued: 'waiting to fetch…',
   fetching: 'fetching posts…',
@@ -37,6 +37,8 @@ export default function MagazineEdit() {
   const saved = useRef(null)
   const [newSub, setNewSub] = useState('')
   const [toCheck, setToCheck] = useState(() => new Set()) // creators added on this page, not yet confirmed
+  const [dragId, setDragId] = useState(null) // creator card being dragged
+  const [dropAt, setDropAt] = useState(null) // { id, side: 'before' | 'after' }
   const [newGroup, setNewGroup] = useState(null) // text while the "new group" field is open
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -130,6 +132,29 @@ export default function MagazineEdit() {
       setErr(e.message)
     }
   }
+  // priority list: shown in the new order at once, then saved
+  const saveOrder = (ids) => {
+    const byId = Object.fromEntries(mag.subscriptions.map((s) => [s.id, s]))
+    setMag({ ...mag, subscriptions: ids.map((i) => byId[i]) })
+    return attempt(async () => {
+      setMag(await api(`/magazines/${id}/order`, { method: 'PUT', body: { ids } }))
+      setPreviewKey((k) => k + 1)
+    })
+  }
+  const move = (sub, delta) => {
+    const ids = mag.subscriptions.map((s) => s.id)
+    const from = ids.indexOf(sub.id)
+    const to = from + delta
+    if (to < 0 || to >= ids.length) return
+    ;[ids[from], ids[to]] = [ids[to], ids[from]]
+    saveOrder(ids)
+  }
+  const moveTo = (dragged, target, side) => {
+    if (dragged === target) return
+    const ids = mag.subscriptions.map((s) => s.id).filter((i) => i !== dragged)
+    ids.splice(ids.indexOf(target) + (side === 'after' ? 1 : 0), 0, dragged)
+    saveOrder(ids)
+  }
   const updateSub = (sub, body) => attempt(async () => {
     setMag(await api(`/subscriptions/${sub.id}`, { method: 'PUT', body }))
     setPreviewKey((k) => k + 1)
@@ -200,20 +225,47 @@ export default function MagazineEdit() {
     </div>
   )
 
-  const creator = (s) => (
-    <li key={s.id} className="sub" draggable={mag.groups.length > 0}
-      onDragStart={(e) => e.dataTransfer.setData('text/plain', s.id)}>
+  const subs = mag.subscriptions
+  const groupName = (s) => mag.groups.find((g) => g.id === s.group_id)?.name
+  const creator = (s, i) => (
+    <li key={s.id} className={`sub card-sub${dragId === s.id ? ' dragging' : ''}${dropAt?.id === s.id ? ` drop-${dropAt.side}` : ''}`}
+      draggable={subs.length > 1}
+      onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(s.id)); setDragId(s.id) }}
+      onDragEnd={() => { setDragId(null); setDropAt(null) }}
+      onDragOver={(e) => {
+        if (dragId === null) return
+        e.preventDefault()
+        const r = e.currentTarget.getBoundingClientRect()
+        setDropAt({ id: s.id, side: e.clientY < r.top + r.height / 2 ? 'before' : 'after' })
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        if (dragId !== null && dropAt) moveTo(dragId, dropAt.id, dropAt.side)
+        setDragId(null)
+        setDropAt(null)
+      }}>
       <div className="sub-row">
+        {subs.length > 1 && <span className="drag-handle" aria-hidden title={t('Drag to reorder')}>⠿</span>}
+        <span className="place" aria-label={t('Priority {n}', { n: i + 1 })}>{i + 1}</span>
         <div className="sub-who">
           <Avatar src={s.avatar_url} />
           <div>
-            <div className="strong">{s.full_name || s.username}</div>
+            <div className="strong">{s.full_name || s.username}{groupName(s) && <span className="chip group-tag">{groupName(s)}</span>}</div>
             <div className="small muted">@{s.username}{s.status === 'ready' && ` · ${t('{n} posts', { n: s.post_count })}`}</div>
           </div>
         </div>
         {s.status !== 'ready' && <span className={`chip ${s.status}`}>{t(STATUS[s.status] || s.status)}</span>}
-        <Select className="rank" aria-label={t('How often to show @{u}', { u: s.username })} value={s.rank}
-          onChange={(v) => updateSub(s, { rank: v })} options={[5, 4, 3, 2, 1].map((r) => [r, `${r} – ${t(RANK_LABELS[r])}`])} />
+        <Select className="rank" aria-label={t('Most posts per issue from @{u}', { u: s.username })} value={s.max_posts || 0}
+          onChange={(v) => updateSub(s, { max_posts: v })}
+          options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />
+        {subs.length > 1 && (
+          <span className="move">
+            <button className="btn icon" disabled={i === 0} onClick={() => move(s, -1)}
+              aria-label={t('Move @{u} up', { u: s.username })} title={t('Move up')}>↑</button>
+            <button className="btn icon" disabled={i === subs.length - 1} onClick={() => move(s, 1)}
+              aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
+          </span>
+        )}
         <button className="btn icon" aria-expanded={openSub === s.id} aria-label={t('Options for @{u}', { u: s.username })} title={t('Options')}
           onClick={() => setOpenSub(openSub === s.id ? null : s.id)}>⋯</button>
       </div>
@@ -306,28 +358,23 @@ export default function MagazineEdit() {
               </form>
             )}
             <CreatorInput magId={id} value={newSub} onChange={setNewSub} onAdd={addSub} />
-            {[...mag.groups, { id: 0, name: t('No group') }].map((g) => {
-              const subs = mag.subscriptions.filter((s) => (s.group_id || 0) === g.id)
-              return (
-                <div key={g.id} className={mag.groups.length ? 'group' : ''} onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    const s = mag.subscriptions.find((x) => String(x.id) === e.dataTransfer.getData('text/plain'))
-                    if (s && (s.group_id || 0) !== g.id) updateSub(s, { group_id: g.id })
-                  }}>
-                  {g.id > 0 && (
-                    <div className="group-head">
-                      <input defaultValue={g.name} maxLength={40} aria-label={t('Group name')} onBlur={(e) => renameGroup(g, e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} />
-                      <button className="btn icon" aria-label={`${t('Delete group')} ${g.name}`} title={t('Delete group')} onClick={() => removeGroup(g)}>✕</button>
-                    </div>
-                  )}
-                  {g.id === 0 && mag.groups.length > 0 && <h3>{t('No group')}</h3>}
-                  {mag.groups.length > 0 && !subs.length && <p className="hint">{t('Drag creators here, or choose this group under ⋯.')}</p>}
-                  <ul className="subs">{subs.map(creator)}</ul>
-                </div>
-              )
-            })}
+            {mag.groups.length > 0 && (
+              <div className="groups-bar">
+                <span className="small strong">{t('Groups')}</span>
+                {mag.groups.map((g) => (
+                  <span key={g.id} className="group-head">
+                    <input defaultValue={g.name} maxLength={40} aria-label={t('Group name')} onBlur={(e) => renameGroup(g, e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} />
+                    <button className="btn icon" aria-label={`${t('Delete group')} ${g.name}`} title={t('Delete group')} onClick={() => removeGroup(g)}>✕</button>
+                  </span>
+                ))}
+                <span className="hint">{t('Choose a creator’s group under ⋯.')}</span>
+              </div>
+            )}
+            {subs.length > 1 && (
+              <p className="hint">{t('Your priority list: creators at the top are shown most. Drag the cards, or use ↑ ↓, to reorder.')}</p>
+            )}
+            <ol className="subs priority">{subs.map(creator)}</ol>
           </section>
 
           <section className="card">

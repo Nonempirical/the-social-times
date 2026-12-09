@@ -156,6 +156,18 @@ def init_db():
                 c.execute("UPDATE issues SET number=? WHERE id=?", (n, iid))
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS issues_number ON issues(magazine_id, number)")
         c.execute("PRAGMA user_version=2")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 3:
+        # creators are ordered as a priority list (replaces the 1-5 rank), with an optional cap per issue
+        cols = [r["name"] for r in c.execute("PRAGMA table_info(subscriptions)")]
+        if "position" not in cols:
+            c.execute("ALTER TABLE subscriptions ADD COLUMN position INTEGER")
+        if "max_posts" not in cols:
+            c.execute("ALTER TABLE subscriptions ADD COLUMN max_posts INTEGER")  # NULL = no limit
+        for (mid,) in c.execute("SELECT DISTINCT magazine_id FROM subscriptions").fetchall():
+            ids = c.execute("SELECT id FROM subscriptions WHERE magazine_id=? ORDER BY rank DESC, username", (mid,)).fetchall()
+            for pos, (sid,) in enumerate(ids):
+                c.execute("UPDATE subscriptions SET position=? WHERE id=?", (pos, sid))
+        c.execute("PRAGMA user_version=3")
 
 
 def backup(dest) -> None:
