@@ -183,7 +183,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
     if full:
         out["prefs"] = merged_prefs(m["prefs"])
         subs = q("SELECT s.*, c.full_name, c.status, c.error, c.post_count, c.last_fetched_at, c.source FROM subscriptions s"
-                 " LEFT JOIN creators c USING(username) WHERE s.magazine_id=? ORDER BY s.position IS NULL, s.position, s.id",
+                 " LEFT JOIN creators c USING(username) WHERE s.magazine_id=? ORDER BY s.rank DESC, s.position IS NULL, s.position, s.id",
                  (m["id"],))
         for s in subs:
             if s["status"] == "ready" and not issues.creator_loaded(s):
@@ -194,7 +194,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
         previews = latest_pictures([s["username"] for s in subs])
         out["subscriptions"] = [{
-            "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "position": s["position"], "max_posts": s["max_posts"] or 0,
+            "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "rank": s["rank"] or 3, "position": s["position"], "max_posts": s["max_posts"] or 0,
             "group_id": s["group_id"], "content_types": jload(s["content_types"], None), "status": s["status"] or "queued",
             "error": s["error"] or "", "post_count": s["post_count"] or 0, "last_fetched_at": s["last_fetched_at"],
             "avatar_url": links.avatar_url(s["username"]), "preview_url": previews.get(s["username"]),
@@ -310,19 +310,29 @@ def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depe
              "avatar_url": links.avatar_url(r["username"]), "preview_url": previews.get(r["username"])} for r in hits]
 
 
+class OrderItem(BaseModel):
+    id: int
+    rank: int = Field(ge=1, le=5)  # level: 5 = always … 1 = rarely
+
+
 class OrderIn(BaseModel):
-    ids: list[int]  # subscription ids, highest priority first
+    items: list[OrderItem]  # every creator with its level, in the order shown (top first)
 
 
 @app.put("/api/magazines/{mag_id}/order")
 def reorder_subscriptions(mag_id: int, body: OrderIn, u=Depends(current_user)):
-    """The participant's priority list: top = shown most, bottom = least."""
+    """The participant's levels (5 always … 1 rarely) and the order within each level."""
     own_magazine(mag_id, u)
-    mine = [r["id"] for r in q("SELECT id FROM subscriptions WHERE magazine_id=? ORDER BY position, id", (mag_id,))]
-    order = [i for i in dict.fromkeys(body.ids) if i in mine] + [i for i in mine if i not in body.ids]
+    mine = {r["id"]: r["rank"] for r in q("SELECT id, rank FROM subscriptions WHERE magazine_id=? ORDER BY position, id", (mag_id,))}
+    seen, order = set(), []
+    for it in body.items:
+        if it.id in mine and it.id not in seen:
+            seen.add(it.id)
+            order.append((it.id, it.rank))
+    order += [(i, r) for i, r in mine.items() if i not in seen]
     with tx() as c:
-        for pos, sid in enumerate(order):
-            c.execute("UPDATE subscriptions SET position=? WHERE id=?", (pos, sid))
+        for pos, (sid, rank) in enumerate(order):
+            c.execute("UPDATE subscriptions SET position=?, rank=? WHERE id=?", (pos, rank, sid))
     return magazine_public(own_magazine(mag_id, u), full=True)
 
 
