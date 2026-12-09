@@ -37,6 +37,8 @@ const TEXTS = {
   'Read magazine': ['Läs tidningen', 'Magazin lesen'],
   'Open full screen': ['Öppna i helskärm', 'Im Vollbild öffnen'],
   'Zoom in': ['Zooma in', 'Vergrößern'],
+  Zoom: ['Zoom', 'Zoom'],
+  'Zoom out': ['Zooma ut', 'Verkleinern'],
   'Fit page': ['Hela sidan', 'Ganze Seite'],
   'Downloading…': ['Laddar ner…', 'Wird heruntergeladen…'],
   'Download PDF': ['Ladda ner PDF', 'PDF herunterladen'],

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, getCode } from '../api.js'
 import { t, tServer } from '../i18n.js'
 
 const W = 793.7 // A4 in CSS pixels (96 per inch)
 const H = 1122.5
+const MAX_ZOOM = 5 // times "fit page"
+const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(1, z))
 
 async function download(url, title, body) {
   const res = await fetch(url, {
@@ -23,6 +25,8 @@ async function download(url, title, body) {
 }
 
 // Full-screen magazine: flick through the pages, zoom, download, close.
+// "Fit page" is measured in CSS pixels, so browser zoom alone would shrink the page back to the same size
+// while the bars grow. Zoom gestures and keys inside the viewer therefore zoom the page instead.
 // doc = { html, pages }; pdf = { url, body? }
 export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose }) {
   const dialog = useRef(null)
@@ -30,7 +34,8 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
   const touch = useRef(null)
   const [page, setPage] = useState(startPage)
   const [size, setSize] = useState({ w: 0, h: 0 })
-  const [zoom, setZoom] = useState(false)
+  const [zoom, setZoom] = useState(1) // times "fit page"
+  const anchor = useRef(null) // keeps the point under the pointer in place while zooming
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const pages = doc?.pages || 1
@@ -40,18 +45,77 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
     d.showModal()
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }))
     ro.observe(stage.current)
+
+    // Ctrl/Cmd + scroll and trackpad pinch (a wheel event with ctrlKey) zoom the page, not the website.
+    const onWheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      zoomBy(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)), e.clientX, e.clientY)
+    }
+    // The same for Ctrl/Cmd + plus, minus and 0.
+    const onKey = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      if (e.key === '+' || e.key === '=') zoomBy(1.25)
+      else if (e.key === '-') zoomBy(1 / 1.25)
+      else if (e.key === '0') setZoom(1)
+      else return
+      e.preventDefault()
+    }
+    d.addEventListener('wheel', onWheel, { passive: false })
+    d.addEventListener('keydown', onKey)
+
+    // Browser zoom from the menu still gets through: grow the page with it instead of against it.
+    let dpr = window.devicePixelRatio
+    let mq
+    const onDpr = () => {
+      const now = window.devicePixelRatio
+      setZoom((z) => clampZoom(z * (now / dpr)))
+      dpr = now
+      watch()
+    }
+    const watch = () => {
+      mq?.removeEventListener('change', onDpr)
+      mq = window.matchMedia(`(resolution: ${dpr}dppx)`)
+      mq.addEventListener('change', onDpr)
+    }
+    watch()
     return () => {
       ro.disconnect()
+      d.removeEventListener('wheel', onWheel)
+      d.removeEventListener('keydown', onKey)
+      mq.removeEventListener('change', onDpr)
       d.close()
     }
   }, [])
+
+  // Zoom around a point on screen (default: the middle of the stage).
+  function zoomBy(factor, x, y) {
+    const st = stage.current
+    if (!st) return
+    const r = st.getBoundingClientRect()
+    const px = (x ?? r.left + r.width / 2) - r.left
+    const py = (y ?? r.top + r.height / 2) - r.top
+    setZoom((z) => {
+      const next = clampZoom(z * factor)
+      if (next !== z) anchor.current = { px, py, sx: st.scrollLeft, sy: st.scrollTop, ratio: next / z }
+      return next
+    })
+  }
+  useLayoutEffect(() => {
+    const a = anchor.current
+    const st = stage.current
+    if (!a || !st) return
+    anchor.current = null
+    st.scrollLeft = (a.sx + a.px) * a.ratio - a.px
+    st.scrollTop = (a.sy + a.py) * a.ratio - a.py
+  }, [zoom])
 
   const go = (n) => {
     setPage((p) => Math.max(0, Math.min(pages - 1, p + n)))
     stage.current.scrollTo(0, 0)
   }
   const fit = Math.min(size.w / W, size.h / H)
-  const scale = zoom ? Math.max(1.25, fit * 1.5) : fit
+  const scale = fit * zoom
 
   const save = async () => {
     setBusy(true)
@@ -67,7 +131,7 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
   const swipe = (e) => {
     const s = touch.current
     touch.current = null
-    if (!s || zoom || (window.visualViewport?.scale || 1) > 1.05) return
+    if (!s || zoom > 1 || (window.visualViewport?.scale || 1) > 1.05) return
     const dx = e.changedTouches[0].clientX - s.x
     const dy = e.changedTouches[0].clientY - s.y
     if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1)
@@ -84,7 +148,13 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
       }}>
       <div className="viewer-bar">
         <span className="strong viewer-title">{title}</span>
-        <button className="btn" onClick={() => setZoom(!zoom)} disabled={!doc}>{zoom ? t('Fit page') : t('Zoom in')}</button>
+        <div className="viewer-zoom" role="group" aria-label={t('Zoom')}>
+          <button className="btn icon" onClick={() => zoomBy(1 / 1.25)} disabled={!doc || zoom <= 1} aria-label={t('Zoom out')} title={t('Zoom out')}>−</button>
+          <button className="btn" onClick={() => setZoom(1)} disabled={!doc || zoom === 1} title={t('Fit page')}>
+            {zoom === 1 ? t('Fit page') : `${Math.round(zoom * 100)} %`}
+          </button>
+          <button className="btn icon" onClick={() => zoomBy(1.25)} disabled={!doc || zoom >= MAX_ZOOM} aria-label={t('Zoom in')} title={t('Zoom in')}>+</button>
+        </div>
         <button className="btn accent" onClick={save} disabled={busy || !doc}>{busy ? t('Downloading…') : t('Download PDF')}</button>
         <button className="btn icon" onClick={onClose} aria-label={t('Close')} title={t('Close')}>✕</button>
       </div>
