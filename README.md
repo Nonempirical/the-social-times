@@ -92,7 +92,9 @@ servers and proxies.
 
 Cost: about $1.50–2.70 per 1,000 posts (check the Actor's pricing tab). Each creator is fetched
 once for all participants who follow them, and refreshes only ask for posts newer than the last
-fetch. Up to `APIFY_BATCH` profiles go into one Apify run.
+fetch. Up to `APIFY_BATCH` profiles go into one Apify run, and up to `APIFY_PARALLEL` (default 3)
+runs go at the same time, so several participants adding creators at once don't wait in one line.
+The AI labels new posts on a thread of its own while the next run is already going.
 
 `APIFY_RESULTS_TYPE=details` asks for one result per profile (its latest ~12 posts and its profile
 picture) instead of one per post. Try it once and compare the cost in the Apify console: if it is

@@ -2,7 +2,9 @@
 
 * A creator is queued as soon as someone subscribes to it (if its cache is stale).
 * Instaloader: profiles are fetched one at a time with a random delay between them.
-  Apify: up to APIFY_BATCH profiles per run, within the monthly limit (APIFY_MONTHLY_POST_LIMIT).
+  Apify: up to APIFY_BATCH profiles per run and APIFY_PARALLEL runs at once, within the monthly
+  limit (APIFY_MONTHLY_POST_LIMIT; results of runs still going are reserved against it).
+* New posts are labelled by the AI on a thread of their own, so the next fetch doesn't wait for it.
 * After a rate-limit answer the whole queue pauses; when the paid credit is used up, collection
   pauses and issues are printed from the posts already loaded.
 * Every minute: re-queue stale creators, generate issues that are due.
@@ -27,7 +29,11 @@ class Worker:
         self.queue: deque[str] = deque()
         self.cv = threading.Condition()
         self.paused_until: datetime | None = None
-        self.current: list[str] = []
+        self.current: set[str] = set()  # being fetched right now, by any fetcher thread
+        self.reserved = 0  # billed results the Apify runs still going may use
+        self.label_queue: deque[str] = deque()
+        self.label_cv = threading.Condition()
+        self.labelling: dict[str, int] = {}  # creator -> new posts waiting for the AI
         self.last_fetch_at = 0.0
         self._stop = False
         self.avatar_tried: set[str] = set()
@@ -58,7 +64,7 @@ class Worker:
 
     def status(self) -> dict:
         with self.cv:
-            out = {"queued": len(self.queue), "fetching": len(self.current),
+            out = {"queued": len(self.queue), "fetching": len(self.current), "labelling": sum(self.labelling.values()),
                    "paused_until": self.paused_until.isoformat() if self.paused_until else None}
         if config.SCRAPER_MODE == "apify":
             out["apify"] = {"results_this_month": scraper.usage_this_month(),
@@ -84,21 +90,31 @@ class Worker:
         # anything left half-done from a previous run
         for r in q("SELECT username FROM creators WHERE status IN ('queued','fetching','paused')"):
             self.enqueue(r["username"], force=True)
-        threading.Thread(target=self._fetch_loop, name="fetcher", daemon=True).start()
+        for i in range(config.APIFY_PARALLEL if config.SCRAPER_MODE == "apify" else 1):
+            threading.Thread(target=self._fetch_loop, name=f"fetcher-{i + 1}", daemon=True).start()
+        threading.Thread(target=self._label_loop, name="labeller", daemon=True).start()
         threading.Thread(target=self._tick_loop, name="scheduler", daemon=True).start()
 
     def stop(self):
         self._stop = True
         with self.cv:
             self.cv.notify_all()
+        with self.label_cv:
+            self.label_cv.notify_all()
+
+    def labels_pending(self, usernames) -> int:
+        """New posts of these creators the AI still has to label."""
+        with self.label_cv:
+            return sum(self.labelling.get(u, 0) for u in usernames)
 
     def _batch_size(self) -> int:
+        """Called with self.cv held."""
         if config.SCRAPER_MODE != "apify":
             return 1
         left = scraper.apify_budget_left()
         if left is None:
             return config.APIFY_BATCH
-        return min(config.APIFY_BATCH, left // scraper.results_per_profile())
+        return min(config.APIFY_BATCH, max(0, left - self.reserved) // scraper.results_per_profile())
 
     def _fetch_loop(self):
         while not self._stop:
@@ -112,11 +128,18 @@ class Worker:
                     continue
                 self.paused_until = None
                 n = self._batch_size()
+                cost = 0
+                if n == 0 and self.reserved:  # other runs may still come in under the limit: wait for them
+                    self.cv.wait(timeout=30)
+                    continue
                 if n == 0:  # our own monthly limit: try again in an hour (the month may have changed)
                     waiting = list(self.queue)
                 else:
                     batch = [self.queue.popleft() for _ in range(min(n, len(self.queue)))]
-                    self.current = batch
+                    self.current.update(batch)
+                    if config.SCRAPER_MODE == "apify":
+                        cost = len(batch) * scraper.results_per_profile()
+                        self.reserved += cost
             if n == 0:
                 log.warning("monthly scraping limit (%s results) reached; collection paused", config.APIFY_MONTHLY_POST_LIMIT)
                 for u in waiting:
@@ -136,7 +159,9 @@ class Worker:
                     scraper.mark(u, "error", "Unexpected error while fetching. Will retry later.")
             finally:
                 with self.cv:
-                    self.current = []
+                    self.current.difference_update(batch)
+                    self.reserved -= cost
+                    self.cv.notify_all()
 
     def _polite_wait(self):
         if config.SCRAPER_MODE != "instaloader":
@@ -147,12 +172,37 @@ class Worker:
             time.sleep(remaining)
 
     def _label_new(self, username: str, n_posts: int, new: list[str]):
+        """Hand the creator to the labelling thread; fetching goes on meanwhile."""
+        with self.label_cv:
+            if username not in self.labelling:
+                self.label_queue.append(username)
+            self.labelling[username] = max(self.labelling.get(username, 0), len(new), 1)
+            self.label_cv.notify()
+        log.info("@%s: %d posts (%d new)", username, n_posts, len(new))
+
+    def _label_loop(self):
+        while not self._stop:
+            with self.label_cv:
+                while not self.label_queue and not self._stop:
+                    self.label_cv.wait(timeout=30)
+                if self._stop:
+                    return
+                username = self.label_queue.popleft()
+            try:
+                self._label_creator(username)
+            except Exception:
+                log.exception("labelling failed for @%s; keywords are used until the next try", username)
+            finally:
+                with self.label_cv:
+                    self.labelling.pop(username, None)
+
+    def _label_creator(self, username: str):
         unlabelled = [r["shortcode"] for r in q(
             "SELECT p.shortcode FROM posts p LEFT JOIN post_labels l USING(shortcode)"
             " WHERE p.username=? AND (l.shortcode IS NULL OR ((l.source='heuristic' OR l.topics IS NULL) AND ?))",
             (username, int(config.LLM_ENABLED)))]
         llm.label_posts(unlabelled)
-        log.info("@%s: %d posts (%d new, %d labelled)", username, n_posts, len(new), len(unlabelled))
+        log.info("@%s: %d posts labelled", username, len(unlabelled))
 
     def _fetch_one(self, username: str):
         scraper.mark(username, "fetching")
@@ -243,7 +293,7 @@ class Worker:
                 for r in q("SELECT DISTINCT username FROM subscriptions"):
                     self.enqueue(r["username"])
                 self._backfill_avatar()
-                if config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
+                if config.USE_CHAT_API and chat.available() and not self.queue and not self.current and not self.labelling:
                     llm.label_posts([r["shortcode"] for r in q(
                         "SELECT p.shortcode FROM posts p JOIN post_labels l USING(shortcode) JOIN subscriptions s USING(username)"
                         " WHERE (l.source='heuristic' OR l.topics IS NULL) AND p.shortcode NOT LIKE 'demo\\_%' ESCAPE '\\'"

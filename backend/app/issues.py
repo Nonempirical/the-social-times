@@ -31,9 +31,16 @@ def loading_creators(mag_id: int) -> list[str]:
 
 
 def scoring_left(mag: dict) -> int:
-    """Posts the AI still has to read (OpenAI and Groq work in the background). Looking also starts it."""
+    """Posts the AI still has to read: new posts waiting to be labelled, and (OpenAI and Groq work in
+    the background) posts still to be scored against the description. Looking also starts scoring."""
+    from .worker import worker  # worker imports this module
+
+    creators = [r["username"] for r in q("SELECT username FROM subscriptions WHERE magazine_id=?", (mag["id"],))]
+    labelling = worker.labels_pending(creators)
     if not config.USE_CHAT_API:
-        return 0
+        return labelling
+    if labelling:  # score once the labels (kind, picture description) are there
+        return labelling
     prefs = rank_magazine(mag)["prefs"]
     return llm.scoring_left(prefs["prompt"])
 

@@ -54,6 +54,7 @@ APIFY_ACTOR = os.getenv("APIFY_ACTOR", "apify/instagram-scraper").strip()
 # latest ~12 posts and the profile picture (far cheaper if the Actor bills it that way; check the console).
 APIFY_RESULTS_TYPE = os.getenv("APIFY_RESULTS_TYPE", "posts").strip().lower()
 APIFY_BATCH = max(1, int(_float("APIFY_BATCH", 10)))  # profiles per Apify run
+APIFY_PARALLEL = max(1, int(_float("APIFY_PARALLEL", 3)))  # Apify runs at the same time
 # Spending guard: billed results per calendar month, counted by the app. 0 = no limit.
 APIFY_MONTHLY_POST_LIMIT = int(_float("APIFY_MONTHLY_POST_LIMIT", 2500))
 
