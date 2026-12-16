@@ -21,8 +21,10 @@ const WEIGHTS = [
   ['recency', 'How recent'],
 ]
 const MAX_POSTS = [0, 1, 2, 3, 4] // 0 = no limit
-const LEVELS = [5, 4, 3, 2, 1]
-const RANK_LABELS = { 1: 'rarely', 2: 'sometimes', 3: 'normal', 4: 'often', 5: 'always' }
+// three levels (User Study II); stored on the server's 1-5 scale as 5, 3 and 1
+const LEVELS = [5, 3, 1]
+const RANK_LABELS = { 5: 'All posts', 3: 'Average amount', 1: 'Few posts' }
+const levelOf = (rank) => (rank >= 4 ? 5 : rank <= 2 ? 1 : 3)
 const STATUS = {
   queued: 'waiting to fetch…',
   fetching: 'fetching posts…',
@@ -144,7 +146,7 @@ export default function MagazineEdit() {
     }
   }
   // creators sit in five levels (5 always … 1 rarely); the order within a level breaks ties
-  const lanesOf = (subs) => Object.fromEntries(LEVELS.map((r) => [r, subs.filter((s) => s.rank === r)]))
+  const lanesOf = (subs) => Object.fromEntries(LEVELS.map((r) => [r, subs.filter((s) => levelOf(s.rank) === r)]))
   const saveLanes = (lanes) => {
     const subscriptions = LEVELS.flatMap((r) => lanes[r].map((s) => ({ ...s, rank: r })))
     setMag({ ...mag, subscriptions }) // show it at once, then save
@@ -156,12 +158,14 @@ export default function MagazineEdit() {
   // ↑ / ↓: within the level, and past its first or last place into the next level
   const move = (sub, up) => {
     const lanes = lanesOf(mag.subscriptions)
-    const lane = lanes[sub.rank]
+    const lv = levelOf(sub.rank)
+    const lane = lanes[lv]
+    const k = LEVELS.indexOf(lv)
     const i = lane.findIndex((s) => s.id === sub.id)
     if (up && i > 0) [lane[i - 1], lane[i]] = [lane[i], lane[i - 1]]
     else if (!up && i < lane.length - 1) [lane[i + 1], lane[i]] = [lane[i], lane[i + 1]]
-    else if (up && sub.rank < 5) { lane.splice(i, 1); lanes[sub.rank + 1].push(sub) }
-    else if (!up && sub.rank > 1) { lane.splice(i, 1); lanes[sub.rank - 1].unshift(sub) }
+    else if (up && k > 0) { lane.splice(i, 1); lanes[LEVELS[k - 1]].push(sub) }
+    else if (!up && k < LEVELS.length - 1) { lane.splice(i, 1); lanes[LEVELS[k + 1]].unshift(sub) }
     else return
     saveLanes(lanes)
   }
@@ -264,7 +268,7 @@ export default function MagazineEdit() {
         e.preventDefault()
         e.stopPropagation()
         const r = e.currentTarget.getBoundingClientRect()
-        setDropAt({ id: s.id, level: s.rank, side: e.clientY < r.top + r.height / 2 ? 'before' : 'after' })
+        setDropAt({ id: s.id, level: levelOf(s.rank), side: e.clientY < r.top + r.height / 2 ? 'before' : 'after' })
       }}
       onDrop={drop}>
       <div className="sub-row">
@@ -282,9 +286,9 @@ export default function MagazineEdit() {
           onChange={(v) => updateSub(s, { max_posts: v })}
           options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />}
         {showLevels && <span className="move">
-          <button className="btn icon" disabled={s.rank === 5 && first} onClick={() => move(s, true)}
+          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[0] && first} onClick={() => move(s, true)}
             aria-label={t('Move @{u} up', { u: s.username })} title={t('Move up')}>↑</button>
-          <button className="btn icon" disabled={s.rank === 1 && last} onClick={() => move(s, false)}
+          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[LEVELS.length - 1] && last} onClick={() => move(s, false)}
             aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
         </span>}
         <button className="btn icon" aria-expanded={openSub === s.id} aria-label={t('Options for @{u}', { u: s.username })} title={t('Options')}
@@ -407,13 +411,13 @@ export default function MagazineEdit() {
                 {(() => {
                   const lanes = lanesOf(subs)
                   let n = 0
-                  return LEVELS.map((r) => (
+                  return LEVELS.map((r, k) => (
                     <section key={r} className={`lane${dropAt?.level === r && dropAt.id === null ? ' drop-lane' : ''}`}
-                      aria-label={`${r} – ${t(RANK_LABELS[r])}`}
+                      aria-label={t(RANK_LABELS[r])}
                       onDragOver={(e) => { if (dragId !== null) { e.preventDefault(); setDropAt({ id: null, level: r }) } }}
                       onDrop={drop}>
                       <h3 className="lane-head">
-                        <span className="lane-level">{r}</span> {t(RANK_LABELS[r])}
+                        <span className="lane-level">{LEVELS.length - k}</span> {t(RANK_LABELS[r])}
                         <span className="small muted"> · {lanes[r].length}</span>
                       </h3>
                       {lanes[r].length > 0
