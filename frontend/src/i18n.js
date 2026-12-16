@@ -134,6 +134,8 @@ const TEXTS = {
   'Drag to reorder': ['Dra för att ändra ordningen', 'Ziehen, um die Reihenfolge zu ändern'],
   'Drag to another level': ['Dra till en annan nivå', 'In eine andere Stufe ziehen'],
   'Drag a creator here': ['Dra ett konto hit', 'Ziehe ein Konto hierher'],
+  'Dark mode': ['Mörkt läge', 'Dunkelmodus'],
+  'Light mode': ['Ljust läge', 'Hellmodus'],
   'One level up': ['En nivå upp', 'Eine Stufe höher'],
   'One level down': ['En nivå ner', 'Eine Stufe tiefer'],
   'Move @{u} up': ['Flytta upp @{u}', '@{u} nach oben'],
