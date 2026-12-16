@@ -2,18 +2,17 @@ import { useState } from 'react'
 import { api } from '../api.js'
 import { t } from '../i18n.js'
 
-const NAMES = { A: 'Prompt', B: 'Ranking', C: 'Checkboxes' }
-
-// User Study II: which version the participant is on, in their order, and the switch to the next one.
-// Moving on clears the preferences (prompt, levels, checkboxes) but keeps the creators.
+// User Study II moderator control, docked at the right edge and styled apart from the product.
+// Shows the step only (no version names, so participants aren't primed). Moving on clears the
+// preferences (prompt, levels, checkboxes) but keeps the creators.
 export default function StudyBar({ user, setUser }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const { order, step } = user.study
+  const { step } = user.study
   const go = async (to) => {
     const ask = to > step
-      ? t('Go on to version {n} of 3 ({name})? The settings of this version are cleared. Your creators stay.', { n: to + 1, name: t(NAMES[order[to]]) })
-      : t('Go back to version {n} of 3 ({name})? Its settings start empty again. Your creators stay.', { n: to + 1, name: t(NAMES[order[to]]) })
+      ? t('Go on to version {n} of 3? The settings of this version are cleared. Your creators stay.', { n: to + 1 })
+      : t('Go back to version {n} of 3? Its settings start empty again. Your creators stay.', { n: to + 1 })
     if (!window.confirm(ask)) return
     setBusy(true)
     setErr('')
@@ -26,22 +25,14 @@ export default function StudyBar({ user, setUser }) {
     }
   }
   return (
-    <div className="studybar" role="region" aria-label={t('Study version')}>
-      <span className="strong">{t('Version {n} of 3', { n: step + 1 })}: {t(NAMES[order[step]])}</span>
-      <ol className="study-steps" aria-label={t('Order of the versions')}>
-        {order.map((v, i) => (
-          <li key={v} className={i === step ? 'now' : i < step ? 'done' : ''} aria-current={i === step ? 'step' : undefined}>
-            {v} · {t(NAMES[v])}
-          </li>
-        ))}
+    <aside className="studybar" aria-label={t('Study version')}>
+      <div className="study-now">{t('Version {n} of 3', { n: step + 1 })}</div>
+      <ol className="study-steps" aria-hidden>
+        {[0, 1, 2].map((i) => <li key={i} className={i === step ? 'now' : i < step ? 'done' : ''}>{i + 1}</li>)}
       </ol>
-      <span className="study-actions">
-        {step > 0 && <button className="btn" disabled={busy} onClick={() => go(step - 1)}>{t('← Previous')}</button>}
-        {step < 2
-          ? <button className="btn primary" disabled={busy} onClick={() => go(step + 1)}>{t('Next version →')}</button>
-          : <span className="small muted">{t('Last version')}</span>}
-      </span>
-      {err && <p className="error" role="alert">{err}</p>}
-    </div>
+      <button disabled={busy || step === 2} onClick={() => go(step + 1)}>{t('Next →')}</button>
+      <button disabled={busy || step === 0} onClick={() => go(step - 1)}>{t('← Back')}</button>
+      {err && <p role="alert">{err}</p>}
+    </aside>
   )
 }

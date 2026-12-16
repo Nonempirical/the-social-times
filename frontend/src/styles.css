@@ -113,13 +113,18 @@ details.card[open] { padding-bottom: 1.5rem; }
 .big-a { font-size: 1.5rem; }
 .savebar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin-top: 1.5rem; padding: 0.75rem 1rem; background: var(--accent); border: 1px solid var(--ink); }
 
-.studybar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; padding: 0.6rem 1rem; background: var(--soft); border-bottom: 1px solid var(--ink); }
-.study-steps { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin: 0; padding: 0; font-size: 0.875rem; }
-.study-steps li { padding: 0.15rem 0.6rem; border: 1px solid var(--rule); }
-.study-steps li.done { color: var(--muted); text-decoration: line-through; }
-.study-steps li.now { border-color: var(--ink); background: var(--accent); font-weight: 700; }
-.study-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
-.studybar .error { flex-basis: 100%; margin: 0; }
+/* study control: deliberately plain system UI, not the product's look */
+.studybar { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 50; display: grid; gap: 6px; width: 104px; padding: 10px;
+  font: 12px/1.3 -apple-system, system-ui, "Segoe UI", Arial, sans-serif; color: #444; background: #eee; border: 1px solid #bbb; border-right: 0; border-radius: 6px 0 0 6px; }
+.study-now { font-weight: 600; text-align: center; }
+.study-steps { display: flex; justify-content: center; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.study-steps li { width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%; background: #ddd; color: #777; font-size: 11px; }
+.study-steps li.done { background: #bbb; color: #fff; }
+.study-steps li.now { background: #555; color: #fff; }
+.studybar button { font: inherit; padding: 4px 6px; color: #333; background: #f8f8f8; border: 1px solid #aaa; border-radius: 4px; cursor: pointer; }
+.studybar button:hover:not(:disabled) { background: #fff; }
+.studybar button:disabled { opacity: 0.45; cursor: default; }
+.studybar p { margin: 0; color: #a00; }
 
 /* login, home, magazines */
 .login { max-width: 26rem; margin: 2rem auto; display: grid; gap: 0.75rem; }
