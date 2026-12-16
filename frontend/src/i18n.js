@@ -184,7 +184,7 @@ const TEXTS = {
   'Shared images & memes': ['Delade bilder & memes', 'Geteilte Bilder & Memes'],
   'Sponsored posts & ads': ['Sponsrade inlägg & reklam', 'Gesponserte Beiträge & Werbung'],
   'Life events (births, weddings, birthdays)': ['Livshändelser (födslar, bröllop, födelsedagar)', 'Lebensereignisse (Geburten, Hochzeiten, Geburtstage)'],
-  'Everyday moments with family & friends': ['Vardagsstunder med familj & vänner', 'Alltagsmomente mit Familie & Freunden'],
+  'Everyday moments': ['Vardagsstunder', 'Alltagsmomente'],
   'Travel & holidays': ['Resor & semester', 'Reisen & Urlaub'],
   'News & current events': ['Nyheter & aktuella händelser', 'Nachrichten & aktuelle Ereignisse'],
   'Local & community news': ['Lokala nyheter & föreningsliv', 'Lokales & Nachbarschaft'],

@@ -7,7 +7,7 @@ export const CONTENT = [
 ]
 export const IMPORTANCE = [
   ['life_events', 'Life events (births, weddings, birthdays)'],
-  ['everyday', 'Everyday moments with family & friends'],
+  ['everyday', 'Everyday moments'],
   ['holiday_updates', 'Travel & holidays'],
   ['news', 'News & current events'],
   ['local', 'Local & community news'],

@@ -19,10 +19,11 @@ SEQUENCES = ["ABC", "ACB", "BAC", "BCA", "CAB", "CBA"]
 NAMES = {"A": "Prompt", "B": "Ranking", "C": "Checkboxes"}
 _NUM = re.compile(r"^P(\d+)")
 
-# no preferences: nothing boosted, the prompt empty; which kinds of post are printed stays at the default
+# starting state: only "Photos" and "High engagement" ticked, the prompt empty. Versions A and B print
+# with these too (their checkboxes are hidden), so all three versions start from the same magazine.
 START_PREFS = {
-    "content_types": dict(DEFAULT_PREFS["content_types"]),
-    "importance": {"high_engagement": False} | {k: False for k in TOPICS},
+    "content_types": dict(DEFAULT_PREFS["content_types"]) | {"photos": True, "text_posts": False, "shared": False, "sponsored": False},
+    "importance": {"high_engagement": True} | {k: False for k in TOPICS},
     "prompt": "",
     "weights": dict(DEFAULT_PREFS["weights"]),
 }
