@@ -59,7 +59,7 @@ export default function App() {
       <div className="shell">
         <header className="topbar">
           <Link to="/" className="brand" aria-label="The Social Times">
-            <span aria-hidden>The <span className="brand-hand">S</span>ocial Times</span>
+            <span aria-hidden>The S<span className="brand-hand">o</span>cial Times</span>
           </Link>
           {authed && (
             <nav className="mainnav" aria-label={t('Main menu')}>

@@ -31,7 +31,7 @@ h3 { font-size: 1rem; font-weight: 500; }
 .mainnav a { display: flex; align-items: center; min-height: var(--control); text-decoration: none; color: var(--muted); border-bottom: 1px solid transparent; }
 .mainnav a:hover { color: var(--ink); }
 .mainnav a.active { color: var(--ink); border-bottom-color: var(--ink); }
-.brand-hand { font-family: 'Caveat', cursive; font-style: normal; font-weight: 600; font-size: 1.5em; line-height: 0; letter-spacing: 0; margin: 0 0.02em 0 -0.06em; position: relative; top: 0.04em; }
+.brand-hand { font-family: 'Caveat', cursive; font-style: normal; font-weight: 600; font-size: 1.7em; line-height: 0; letter-spacing: 0; margin: 0 -0.01em 0 -0.05em; position: relative; top: 0.02em; }
 .profile { display: flex; align-items: center; gap: 0.5rem; min-height: var(--control); font: 400 0.8125rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; text-decoration: none; color: var(--muted); }
 .profile:hover { color: var(--ink); text-decoration: underline; }
 .avatar { display: none; }
