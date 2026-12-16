@@ -33,6 +33,7 @@ const TEXTS = {
   'Few posts': ['Få inlägg', 'Wenige Beiträge'],
   'Load new posts from @{u}': ['Hämta nya inlägg från @{u}', 'Neue Beiträge von @{u} laden'],
   'Remove @{u} from this magazine': ['Ta bort @{u} från tidningen', '@{u} aus diesem Magazin entfernen'],
+  Reload: ['Ladda om', 'Neu laden'],
   // login
   'Log in to your account': ['Logga in på ditt konto', 'In deinem Konto anmelden'],
   'Welcome! Please enter the participant code you received from the study team.': ['Välkommen! Ange deltagarkoden du fick av studieteamet.', 'Willkommen! Bitte gib den Teilnahmecode ein, den du vom Studienteam bekommen hast.'],

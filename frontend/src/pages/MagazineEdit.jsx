@@ -271,13 +271,13 @@ export default function MagazineEdit() {
           <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[LEVELS.length - 1] && last} onClick={() => move(s, false)}
             aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
         </span>}
-        <button className="btn icon" aria-label={t('Load new posts from @{u}', { u: s.username })} title={t('Load new posts')}
+        <button className="btn icon tip" aria-label={t('Load new posts from @{u}', { u: s.username })} data-tip={t('Reload')}
           onClick={() => refreshSub(s)}>
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5" />
           </svg>
         </button>
-        <button className="btn icon" aria-label={t('Remove @{u} from this magazine', { u: s.username })} title={t('Remove')}
+        <button className="btn icon tip" aria-label={t('Remove @{u} from this magazine', { u: s.username })} data-tip={t('Remove')}
           onClick={() => removeSub(s)}>
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
