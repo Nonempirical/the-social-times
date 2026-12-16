@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Back from '../components/Back.jsx'
+import MagMark from '../components/MagMark.jsx'
 import { api, fmtDate, INTERVALS } from '../api.js'
 import { t } from '../i18n.js'
 
@@ -33,6 +34,7 @@ export default function Magazines() {
         {mags?.map((m) => (
           <div key={m.id} className="mag-wrap">
           <Link to={`/magazines/${m.id}`} className="card mag-card">
+            <MagMark id={m.id} />
             <h2>{m.title}</h2>
             <dl>
               <dt>{t('Issued')}</dt><dd>{t(INTERVALS[m.interval])}</dd>

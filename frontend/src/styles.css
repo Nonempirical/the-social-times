@@ -169,6 +169,8 @@ details.card[open] { padding-bottom: 2rem; }
 .mag-card { display: grid; gap: 1rem; text-decoration: none; border: 1px solid var(--ink); background: var(--sheet); padding: 1.5rem; transition: background-color 0.15s; }
 .mag-card:hover { background: var(--glow); }
 .mag-card h2 { font-size: 1.75rem; padding-right: 2rem; }
+.mag-mark { display: block; transition: transform 0.4s; }
+.mag-card:hover .mag-mark { transform: rotate(20deg) scale(1.08) !important; }
 .mag-wrap { position: relative; display: grid; }
 .mag-delete { position: absolute; top: 1rem; right: 1rem; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; background: none; border: 0; color: var(--muted); cursor: pointer; }
 .mag-delete:hover, .mag-delete:focus-visible { color: var(--ink); background: var(--soft); }
