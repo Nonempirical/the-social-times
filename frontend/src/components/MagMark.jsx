@@ -12,11 +12,21 @@ function star(points, outer, inner) {
   return p.join(' ')
 }
 
+function wave(lobes, radius, depth) {
+  const p = []
+  for (let i = 0; i < 168; i++) {
+    const a = (2 * Math.PI * i) / 168 - Math.PI / 2
+    const r = radius + depth * Math.cos(lobes * (a + Math.PI / 2))
+    p.push(`${(50 + r * Math.cos(a)).toFixed(1)},${(50 + r * Math.sin(a)).toFixed(1)}`)
+  }
+  return p.join(' ')
+}
+
 const SHAPES = [
   // asterisk
   (c) => <g stroke={c} strokeWidth="13" strokeLinecap="round">{[0, 45, 90, 135].map((r) => <line key={r} x1="50" y1="12" x2="50" y2="88" transform={`rotate(${r} 50 50)`} />)}</g>,
-  // splash
-  (c) => <path fill={c} d="M52 8c7 0 8 14 15 16s16-9 21-3-6 15-3 22 16 8 14 16-15 5-19 11 2 19-6 21-12-10-19-10-14 13-21 8 1-17-4-22-19-3-20-11 12-11 13-18-9-15-3-20 15 3 20-2 5-18 12-18z" />,
+  // splash: seven even, rounded lobes
+  (c) => <polygon fill={c} points={wave(7, 39, 8)} />,
   // sunburst
   (c) => <polygon fill={c} points={star(14, 46, 33)} />,
   // flower
