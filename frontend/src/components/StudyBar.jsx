@@ -12,9 +12,7 @@ export default function StudyBar({ user, setUser }) {
   const go = async (to) => {
     const ask = to > step
       ? t('Go on to version {n} of 3? The settings of this version are cleared. Your creators stay.', { n: to + 1 })
-      : to === 0 && step > 1
-        ? t('Start again at version 1 of 3? The settings are cleared. Your creators stay.')
-        : t('Go back to version {n} of 3? Its settings start empty again. Your creators stay.', { n: to + 1 })
+      : t('Go back to version {n} of 3? Its settings start empty again. Your creators stay.', { n: to + 1 })
     if (!window.confirm(ask)) return
     setBusy(true)
     setErr('')
@@ -34,7 +32,6 @@ export default function StudyBar({ user, setUser }) {
       </ol>
       <button disabled={busy || step === 2} onClick={() => go(step + 1)}>{t('Next →')}</button>
       <button disabled={busy || step === 0} onClick={() => go(step - 1)}>{t('← Back')}</button>
-      <button disabled={busy || step === 0} onClick={() => go(0)}>{t('Restart')}</button>
       {err && <p role="alert">{err}</p>}
     </aside>
   )
