@@ -97,7 +97,7 @@ h3 { font-size: 1rem; font-weight: 500; }
 .select li[aria-selected="true"] { background: var(--accent); }
 .select li.at[aria-selected="true"] { background: var(--accent-hover); }
 .select.lang { width: auto; }
-.select.lang > .btn { background: transparent; border-color: var(--line); font: 400 1rem var(--sans); color: var(--ink); padding: 0 0.875rem; }
+.select.lang > .btn { background: transparent; border-color: var(--line); font: 400 1rem var(--sans); color: var(--muted); padding: 0 0.875rem; }
 .select.lang > .btn:hover:not(:disabled), .select.lang > .btn[aria-expanded="true"] { color: var(--ink); border-color: var(--ink); background: var(--sheet); }
 .link { font: inherit; font-size: 0.875rem; background: none; border: 0; padding: 0.375rem; min-height: 1.75rem; cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; color: inherit; }
 .link:disabled { color: var(--muted); cursor: default; text-decoration: none; }
