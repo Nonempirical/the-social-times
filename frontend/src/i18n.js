@@ -136,8 +136,6 @@ const TEXTS = {
   'Drag a creator here': ['Dra ett konto hit', 'Ziehe ein Konto hierher'],
   'Dark mode': ['Mörkt läge', 'Dunkelmodus'],
   'Light mode': ['Ljust läge', 'Hellmodus'],
-  'One level up': ['En nivå upp', 'Eine Stufe höher'],
-  'One level down': ['En nivå ner', 'Eine Stufe tiefer'],
   'Move @{u} up': ['Flytta upp @{u}', '@{u} nach oben'],
   'Move @{u} down': ['Flytta ner @{u}', '@{u} nach unten'],
   'Most posts per issue from @{u}': ['Högst antal inlägg per nummer från @{u}', 'Höchstens so viele Beiträge pro Ausgabe von @{u}'],

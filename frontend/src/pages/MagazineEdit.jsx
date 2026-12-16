@@ -184,18 +184,6 @@ export default function MagazineEdit() {
   const lanesOf = (subs) => Object.fromEntries(LEVELS.map((r) => [r, subs.filter((s) => levelOf(s.rank) === r)]))
   // level changes wait for Save, like every other preference
   const saveLanes = (lanes) => setLevels(LEVELS.flatMap((r) => lanes[r].map((s) => ({ id: s.id, rank: r }))))
-  // ↑ / ↓: one level up or down (the order inside a level doesn't count)
-  const move = (sub, up) => {
-    const lanes = lanesOf(subs)
-    const lv = levelOf(sub.rank)
-    const lane = lanes[lv]
-    const k = LEVELS.indexOf(lv)
-    const i = lane.findIndex((s) => s.id === sub.id)
-    if (up && k > 0) { lane.splice(i, 1); lanes[LEVELS[k - 1]].push(sub) }
-    else if (!up && k < LEVELS.length - 1) { lane.splice(i, 1); lanes[LEVELS[k + 1]].unshift(sub) }
-    else return
-    saveLanes(lanes)
-  }
   // drag and drop: onto a card (before/after it) or onto an empty part of a level
   const moveTo = (dragged, at) => {
     if (dragged === at.id) return
@@ -298,12 +286,6 @@ export default function MagazineEdit() {
         {full && <Select className="rank" aria-label={t('Most posts per issue from @{u}', { u: s.username })} value={s.max_posts || 0}
           onChange={(v) => updateSub(s, { max_posts: v })}
           options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />}
-        {showLevels && <span className="move">
-          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[0]} onClick={() => move(s, true)}
-            aria-label={t('Move @{u} up', { u: s.username })} title={t('One level up')}>↑</button>
-          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[LEVELS.length - 1]} onClick={() => move(s, false)}
-            aria-label={t('Move @{u} down', { u: s.username })} title={t('One level down')}>↓</button>
-        </span>}
         <button className="btn icon tip" aria-label={t('Load new posts from @{u}', { u: s.username })} data-tip={t('Reload')}
           onClick={() => refreshSub(s)}>
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

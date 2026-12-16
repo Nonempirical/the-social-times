@@ -227,7 +227,6 @@ dd { margin: 0; }
 .sub.card-sub.drop-before { box-shadow: 0 -2px 0 var(--ink); }
 .sub.card-sub.drop-after { box-shadow: 0 2px 0 var(--ink); }
 .drag-handle { color: var(--muted); font-size: 1.25rem; line-height: 1; user-select: none; }
-.move { display: inline-flex; gap: 0.25rem; }
 .group-tag { margin-left: 0.5rem; font-weight: 400; }
 .group-head input { font-weight: 500; border-color: transparent transparent var(--rule); padding-left: 0; background: transparent; }
 .group-head input:hover, .group-head input:focus { border-color: var(--ink); padding-left: 0.75rem; }
