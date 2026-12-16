@@ -112,6 +112,14 @@ details.card[open] { padding-bottom: 1.5rem; }
 .big-a { font-size: 1.5rem; }
 .savebar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin-top: 1.5rem; padding: 0.75rem 1rem; background: var(--accent); border: 1px solid var(--ink); }
 
+.studybar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; padding: 0.6rem 1rem; background: var(--soft); border-bottom: 1px solid var(--ink); }
+.study-steps { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin: 0; padding: 0; font-size: 0.875rem; }
+.study-steps li { padding: 0.15rem 0.6rem; border: 1px solid var(--rule); }
+.study-steps li.done { color: var(--muted); text-decoration: line-through; }
+.study-steps li.now { border-color: var(--ink); background: var(--accent); font-weight: 700; }
+.study-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+.studybar .error { flex-basis: 100%; margin: 0; }
+
 /* login, home, magazines */
 .login { max-width: 26rem; margin: 2rem auto; display: grid; gap: 0.75rem; }
 .login .error { margin: 0; }

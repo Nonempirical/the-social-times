@@ -16,6 +16,18 @@ const TEXTS = {
   Undo: ['Ångra', 'Rückgängig'],
   'Save changes': ['Spara ändringar', 'Änderungen speichern'],
   'Leave without saving your changes?': ['Lämna sidan utan att spara ändringarna?', 'Seite verlassen, ohne die Änderungen zu speichern?'],
+  // study versions
+  'Study version': ['Studieversion', 'Studienversion'],
+  'Version {n} of 3': ['Version {n} av 3', 'Version {n} von 3'],
+  Prompt: ['Egna ord', 'Eigene Worte'],
+  Ranking: ['Rangordning', 'Rangfolge'],
+  Checkboxes: ['Kryssrutor', 'Kästchen'],
+  'Order of the versions': ['Versionernas ordning', 'Reihenfolge der Versionen'],
+  '← Previous': ['← Föregående', '← Zurück'],
+  'Next version →': ['Nästa version →', 'Nächste Version →'],
+  'Last version': ['Sista versionen', 'Letzte Version'],
+  'Go on to version {n} of 3 ({name})? The settings of this version are cleared. Your creators stay.': ['Gå vidare till version {n} av 3 ({name})? Inställningarna för den här versionen rensas. Dina konton finns kvar.', 'Weiter zu Version {n} von 3 ({name})? Die Einstellungen dieser Version werden gelöscht. Deine Konten bleiben.'],
+  'Go back to version {n} of 3 ({name})? Its settings start empty again. Your creators stay.': ['Gå tillbaka till version {n} av 3 ({name})? Dess inställningar börjar om tomma. Dina konton finns kvar.', 'Zurück zu Version {n} von 3 ({name})? Ihre Einstellungen beginnen wieder leer. Deine Konten bleiben.'],
   // login
   'Log in to your account': ['Logga in på ditt konto', 'In deinem Konto anmelden'],
   'Welcome! Please enter the participant code you received from the study team.': ['Välkommen! Ange deltagarkoden du fick av studieteamet.', 'Willkommen! Bitte gib den Teilnahmecode ein, den du vom Studienteam bekommen hast.'],

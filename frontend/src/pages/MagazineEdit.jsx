@@ -11,6 +11,7 @@ import { IssueViewer } from '../components/Viewer.jsx'
 import Select from '../components/Select.jsx'
 import { CONTENT, IMPORTANCE } from '../filters.js'
 import { t, tServer } from '../i18n.js'
+import { useUser } from '../App.jsx'
 
 const WEIGHTS = [
   ['creator_rank', 'Who posted it (your order)'],
@@ -35,6 +36,12 @@ const STATUS = {
 export default function MagazineEdit() {
   const { id } = useParams()
   const nav = useNavigate()
+  // User Study II: each version shows only its own controls (A prompt, B levels, C checkboxes)
+  const study = useUser().user?.study
+  const full = !study
+  const showPrompt = full || study.version === 'A'
+  const showLevels = full || study.version === 'B'
+  const showChecks = full || study.version === 'C'
   const [mag, setMag] = useState(null)
   const [form, setForm] = useState(null) // editable copy of title/interval/page_limit/prefs
   const saved = useRef(null)
@@ -65,7 +72,8 @@ export default function MagazineEdit() {
   useEffect(() => {
     saved.current = null
     load(true).catch((e) => setErr(e.message))
-  }, [load])
+    setPreviewKey((k) => k + 1)
+  }, [load, study?.step])
 
   // poll while creators are being fetched
   useEffect(() => {
@@ -248,7 +256,7 @@ export default function MagazineEdit() {
   }
   const creator = (s, i, first, last) => (
     <li key={s.id} className={`sub card-sub${dragId === s.id ? ' dragging' : ''}${dropAt?.id === s.id ? ` drop-${dropAt.side}` : ''}`}
-      draggable
+      draggable={showLevels}
       onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(s.id)); setDragId(s.id) }}
       onDragEnd={() => { setDragId(null); setDropAt(null) }}
       onDragOver={(e) => {
@@ -260,8 +268,8 @@ export default function MagazineEdit() {
       }}
       onDrop={drop}>
       <div className="sub-row">
-        <span className="drag-handle" aria-hidden title={t('Drag to another level, or up and down')}>⠿</span>
-        <span className="place" aria-label={t('Priority {n}', { n: i + 1 })}>{i + 1}</span>
+        {showLevels && <span className="drag-handle" aria-hidden title={t('Drag to another level, or up and down')}>⠿</span>}
+        {showLevels && <span className="place" aria-label={t('Priority {n}', { n: i + 1 })}>{i + 1}</span>}
         <div className="sub-who">
           <Avatar src={s.avatar_url} />
           <div>
@@ -270,15 +278,15 @@ export default function MagazineEdit() {
           </div>
         </div>
         {s.status !== 'ready' && <span className={`chip ${s.status}`}>{t(STATUS[s.status] || s.status)}</span>}
-        <Select className="rank" aria-label={t('Most posts per issue from @{u}', { u: s.username })} value={s.max_posts || 0}
+        {full && <Select className="rank" aria-label={t('Most posts per issue from @{u}', { u: s.username })} value={s.max_posts || 0}
           onChange={(v) => updateSub(s, { max_posts: v })}
-          options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />
-        <span className="move">
+          options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />}
+        {showLevels && <span className="move">
           <button className="btn icon" disabled={s.rank === 5 && first} onClick={() => move(s, true)}
             aria-label={t('Move @{u} up', { u: s.username })} title={t('Move up')}>↑</button>
           <button className="btn icon" disabled={s.rank === 1 && last} onClick={() => move(s, false)}
             aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
-        </span>
+        </span>}
         <button className="btn icon" aria-expanded={openSub === s.id} aria-label={t('Options for @{u}', { u: s.username })} title={t('Options')}
           onClick={() => setOpenSub(openSub === s.id ? null : s.id)}>⋯</button>
       </div>
@@ -303,19 +311,19 @@ export default function MagazineEdit() {
       )}
       {openSub === s.id && (
         <div className="sub-options">
-          {mag.groups.length > 0 && (
+          {full && mag.groups.length > 0 && (
             <div className="field">
               <label htmlFor={`g-${s.id}`}>{t('Group')}</label>
               <Select id={`g-${s.id}`} value={s.group_id || 0} onChange={(v) => updateSub(s, { group_id: v })}
                 options={[[0, t('No group')], ...mag.groups.map((g) => [g.id, g.name])]} />
             </div>
           )}
-          <label className="check">
+          {full && <label className="check">
             <input type="checkbox" checked={!!s.content_types}
               onChange={(e) => updateSub(s, e.target.checked ? { content_types: { ...p.content_types } } : { clear_content_types: true })} />
             {t('Use different content types for this creator')}
-          </label>
-          {s.content_types && toggles(CONTENT, { ...p.content_types, ...s.content_types }, (v) => updateSub(s, { content_types: v }))}
+          </label>}
+          {full && s.content_types && toggles(CONTENT, { ...p.content_types, ...s.content_types }, (v) => updateSub(s, { content_types: v }))}
           <div className="actions">
             <button className="btn" onClick={() => refreshSub(s)}>{t('Load new posts')}</button>
             <button className="btn danger" onClick={() => removeSub(s)}>{t('Remove')}</button>
@@ -364,9 +372,9 @@ export default function MagazineEdit() {
           <section className="card">
             <div className="row-between">
               <h2>{t('Instagram creators')}</h2>
-              {newGroup === null && <button className="btn" onClick={() => setNewGroup('')}>{t('+ Add new group')}</button>}
+              {full && newGroup === null && <button className="btn" onClick={() => setNewGroup('')}>{t('+ Add new group')}</button>}
             </div>
-            {newGroup !== null && (
+            {full && newGroup !== null && (
               <form className="inline-form" onSubmit={addGroup}>
                 <label htmlFor="new-group" className="sr-only">{t('Group name')}</label>
                 <input id="new-group" autoFocus maxLength={40} value={newGroup} placeholder={t('Group name, e.g. Family')}
@@ -375,9 +383,9 @@ export default function MagazineEdit() {
                 <button type="button" className="btn" onClick={() => setNewGroup(null)}>{t('Cancel')}</button>
               </form>
             )}
-            <CreatorInput magId={id} value={newSub} onChange={setNewSub} onAdd={addSub} />
+            <CreatorInput magId={id} value={newSub} onChange={setNewSub} onAdd={addSub} known={subs.map((s) => s.username).join(',')} />
             {mag.following_lookup && <FollowingPicker magId={id} onAdded={(m) => { setMag(m); setPreviewKey((k) => k + 1) }} />}
-            {mag.groups.length > 0 && (
+            {full && mag.groups.length > 0 && (
               <div className="groups-bar">
                 <span className="small strong">{t('Groups')}</span>
                 {mag.groups.map((g) => (
@@ -390,7 +398,10 @@ export default function MagazineEdit() {
                 <span className="hint">{t('Choose a creator’s group under ⋯.')}</span>
               </div>
             )}
-            {subs.length > 0 && (
+            {subs.length > 0 && !showLevels && (
+              <ol className="subs">{subs.map((s, i) => creator(s, i, i === 0, i === subs.length - 1))}</ol>
+            )}
+            {subs.length > 0 && showLevels && (
               <>
                 <p className="hint">{t('How often should each person appear? Drag a card to a level, or use ↑ ↓. Within a level, higher cards win ties.')}</p>
                 {(() => {
@@ -415,23 +426,23 @@ export default function MagazineEdit() {
             )}
           </section>
 
-          <section className="card">
+          {(showPrompt || showChecks) && <section className="card">
             <h2>{t('What to print')}</h2>
-            <fieldset>
+            {showChecks && <fieldset>
               <legend>{t('Type of content')}</legend>
               {toggles(CONTENT, p.content_types, (v) => setPrefs({ content_types: v }))}
-            </fieldset>
-            <fieldset>
+            </fieldset>}
+            {showChecks && <fieldset>
               <legend>{t('Most important to me')}</legend>
               {toggles(IMPORTANCE, p.importance, (v) => setPrefs({ importance: v }))}
-            </fieldset>
-            <div className="field">
+            </fieldset>}
+            {showPrompt && <div className="field">
               <label htmlFor="m-prompt">{t('In your own words')}</label>
               <p className="hint">{t("Describe what you want to see, and what you don't.")}</p>
               <textarea id="m-prompt" rows={4} value={p.prompt} onChange={(e) => setPrefs({ prompt: e.target.value })}
                 placeholder={t('Example: Show me family news like birthdays, new babies and trips. Leave out ads, memes and food photos.')} />
-            </div>
-            <details>
+            </div>}
+            {full && <details>
               <summary>{t('Advanced: what matters most')}</summary>
               {WEIGHTS.map(([k, label]) => (
                 <div key={k} className="weight">
@@ -442,8 +453,8 @@ export default function MagazineEdit() {
                 </div>
               ))}
               <p className="hint">{t('0 = ignore, 2 = very important.')}</p>
-            </details>
-          </section>
+            </details>}
+          </section>}
         </div>
 
         <aside className="side" id="print">

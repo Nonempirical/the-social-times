@@ -239,3 +239,17 @@ secure login: run it behind HTTPS and only give codes to participants.
 * Videos are represented by their thumbnail; carousels by their first image.
 # the-social-times
 # the-social-times
+
+## User Study II: three versions
+
+Each participant goes through three personalisation versions, each showing only its own controls:
+**A Prompt** (the "In your own words" field), **B Ranking** (creator levels) and **C Checkboxes**
+("Type of content" and "Most important to me"). The order comes from the participant code: P*n* gets
+sequence ((*n* − 1) mod 6) + 1 of ABC, ACB, BAC, BCA, CAB, CBA. Test accounts and other codes get A, B, C.
+
+The bar under the header shows "Version *x* of 3" and the order. **Next version →** (and **← Previous**)
+clears the preferences (prompt, levels, per-creator limits, checkboxes) in all of the participant's
+magazines; the creators stay. The ranking ignores the controls of the versions not in use.
+
+Focusing "Add a creator" lists the study's creators (`STUDY_CREATORS`, comma-separated, to change them);
+typing filters the list.

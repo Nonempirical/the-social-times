@@ -15,9 +15,9 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, issues, links, pdf, scraper
+from . import config, issues, links, pdf, scraper, study
 from .db import ex, init_db, jload, now_iso, q, q1, tx
-from .ranking import DEFAULT_PREFS, merged_prefs, rank_magazine, slots_for
+from .ranking import merged_prefs, rank_magazine, slots_for
 from .worker import BACKUP_DIR, make_backup, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -108,7 +108,7 @@ def login(body: LoginIn, request: Request):
 def _new_user(code: str) -> dict:
     uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
     ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-       " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(DEFAULT_PREFS),
+       " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(study.START_PREFS),
                                     now_iso(), now_iso()))
     return q1("SELECT * FROM users WHERE id=?", (uid,))
 
@@ -121,7 +121,8 @@ def _wipe_user(u: dict):
 
 
 def user_public(u: dict) -> dict:
-    return {k: u[k] for k in ("code", "name", "email", "text_size", "font", "lang")} | {"test": u["code"] in config.TEST_CODES}
+    return {k: u[k] for k in ("code", "name", "email", "text_size", "font", "lang")} | {"test": u["code"] in config.TEST_CODES,
+                                                                                  "study": study.state(u)}
 
 
 class MeIn(BaseModel):
@@ -144,6 +145,18 @@ def reset_me(u=Depends(current_user)):
         raise HTTPException(403, "Only test accounts can be cleared.")
     _wipe_user(u)
     return user_public(_new_user(u["code"]))
+
+
+class StudyIn(BaseModel):
+    step: int = Field(ge=0, le=2)
+
+
+@app.post("/api/me/study")
+def set_study_step(body: StudyIn, u=Depends(current_user)):
+    """Move to another version of the study. Its preferences start empty again; the creators stay."""
+    study.reset(u["id"])
+    ex("UPDATE users SET study_step=? WHERE id=?", (body.step, u["id"]))
+    return user_public(q1("SELECT * FROM users WHERE id=?", (u["id"],)))
 
 
 @app.put("/api/me")
@@ -234,7 +247,7 @@ def create_magazine(body: MagazineIn, u=Depends(current_user)):
              " VALUES (?,?,?,?,?,?,?,?)",
              (u["id"], body.title or "New magazine", body.interval or "week", body.page_limit or 2,
               body.orientation or "portrait",
-              json.dumps(merged_prefs(body.prefs)), now_iso(), now_iso()))
+              json.dumps(merged_prefs(body.prefs or study.START_PREFS)), now_iso(), now_iso()))
     return magazine_public(q1("SELECT * FROM magazines WHERE id=?", (mid,)), full=True)
 
 
@@ -285,26 +298,40 @@ def add_subscription(mag_id: int, body: SubIn, u=Depends(current_user)):
 
 @app.get("/api/magazines/{mag_id}/suggestions")
 def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depends(current_user)):
-    """Creators already loaded for the app that match what the participant is typing. Free: nothing is
-    fetched. Only creators followed by SUGGEST_MIN_FOLLOWERS or more participants are suggested."""
+    """Creators to offer in the "Add a creator" field. Free: nothing is fetched.
+
+    The study's creator list (config.STUDY_CREATORS) is offered at once, even with nothing typed. From two
+    letters on, creators followed by SUGGEST_MIN_FOLLOWERS or more participants are offered too."""
     own_magazine(mag_id, u)
     term = q_.strip().lstrip("@").casefold()
-    if len(term) < 2 or "/" in term:
+    if "/" in term:
         return []
+    have = {r["username"] for r in q("SELECT username FROM subscriptions WHERE magazine_id=?", (mag_id,))}
     source = "demo" if config.SCRAPER_MODE == "demo" else "instagram"
-    rows = q("SELECT c.username, c.full_name, c.post_count, COUNT(DISTINCT m.user_id) AS followers FROM creators c"
-             " JOIN subscriptions s USING(username) JOIN magazines m ON m.id = s.magazine_id"
-             " WHERE c.status='ready' AND c.source=? AND c.username NOT IN"
-             " (SELECT username FROM subscriptions WHERE magazine_id=?)"
-             " GROUP BY c.username HAVING followers >= ?", (source, mag_id, config.SUGGEST_MIN_FOLLOWERS))
+    names = {r["username"]: r["full_name"] or "" for r in q(
+        f"SELECT username, full_name FROM creators WHERE source=? AND username IN ({','.join('?' * len(config.STUDY_CREATORS))})",
+        [source, *config.STUDY_CREATORS])} if config.STUDY_CREATORS else {}
+    pool = [{"username": c, "full_name": names.get(c, ""), "post_count": 0, "followers": 0, "study": i}
+            for i, c in enumerate(config.STUDY_CREATORS) if c not in have]
+    if len(term) >= 2:
+        listed = set(config.STUDY_CREATORS)
+        pool += [r | {"study": len(listed)} for r in q(
+            "SELECT c.username, c.full_name, c.post_count, COUNT(DISTINCT m.user_id) AS followers FROM creators c"
+            " JOIN subscriptions s USING(username) JOIN magazines m ON m.id = s.magazine_id"
+            " WHERE c.status='ready' AND c.source=? AND c.username NOT IN"
+            " (SELECT username FROM subscriptions WHERE magazine_id=?)"
+            " GROUP BY c.username HAVING followers >= ?", (source, mag_id, config.SUGGEST_MIN_FOLLOWERS))
+            if r["username"] not in listed]
     hits = []
-    for r in rows:
+    for r in pool:
         name = (r["full_name"] or "").casefold()
-        if r["username"].startswith(term) or any(w.startswith(term) for w in name.split()):
-            hits.append((0, -r["followers"], r))
+        if not term or r["username"].startswith(term) or any(w.startswith(term) for w in name.split()):
+            hits.append((0, r["study"], -r["followers"], r))
         elif term in r["username"] or term in name:
-            hits.append((1, -r["followers"], r))
-    hits = [r for *_, r in sorted(hits, key=lambda h: (h[0], h[1], h[2]["username"]))[:6]]
+            hits.append((1, r["study"], -r["followers"], r))
+    hits = [r for *_, r in sorted(hits, key=lambda h: (h[0], h[1], h[2], h[3]["username"]))]
+    if term:
+        hits = hits[:8]
     previews = latest_pictures([r["username"] for r in hits])
     return [{"username": r["username"], "full_name": r["full_name"] or "", "post_count": r["post_count"] or 0,
              "avatar_url": links.avatar_url(r["username"]), "preview_url": previews.get(r["username"])} for r in hits]

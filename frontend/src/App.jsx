@@ -9,6 +9,7 @@ import Magazines from './pages/Magazines.jsx'
 import MagazineEdit from './pages/MagazineEdit.jsx'
 import Account from './pages/Account.jsx'
 import Info from './pages/Info.jsx'
+import StudyBar from './components/StudyBar.jsx'
 
 const UserCtx = createContext(null)
 export const useUser = () => useContext(UserCtx)
@@ -80,6 +81,7 @@ export default function App() {
             <Link to="/contact" className="small">{t('Contact us')}</Link>
           )}
         </header>
+        {authed && user.study && <StudyBar user={user} setUser={setUser} />}
         <main className="content">
           <Routes>
             <Route path="/login" element={authed ? <Navigate to="/" replace /> : <Login />} />

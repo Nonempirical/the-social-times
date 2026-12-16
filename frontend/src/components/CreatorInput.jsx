@@ -3,9 +3,10 @@ import { api } from '../api.js'
 import { t } from '../i18n.js'
 import Avatar from './Avatar.jsx'
 
-// "Add a creator" field. While typing, it suggests creators other participants already follow
-// (free: nothing is fetched from Instagram). Picking one, or pressing Add, calls onAdd(username).
-export default function CreatorInput({ magId, value, onChange, onAdd }) {
+// "Add a creator" field. Focusing it opens the study's creator list; typing filters it and also suggests
+// creators other participants already follow (free: nothing is fetched from Instagram).
+// Picking one, or pressing Add, calls onAdd(username). `known` (usernames already added) refreshes the list.
+export default function CreatorInput({ magId, value, onChange, onAdd, known = '' }) {
   const [hits, setHits] = useState([])
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
@@ -13,8 +14,8 @@ export default function CreatorInput({ magId, value, onChange, onAdd }) {
 
   useEffect(() => {
     const term = value.trim()
-    if (term.replace(/^@/, '').length < 2 || term.includes('/')) {
-      setHits([])
+    if (!open || term.includes('/')) {
+      if (term.includes('/')) setHits([])
       return
     }
     let alive = true
@@ -26,21 +27,23 @@ export default function CreatorInput({ magId, value, onChange, onAdd }) {
           setActive(-1)
         })
         .catch(() => {})
-    }, 250)
+    }, term ? 200 : 0)
     return () => {
       alive = false
       clearTimeout(timer)
     }
-  }, [magId, value])
+  }, [magId, value, open, known])
 
   const shown = open && hits.length > 0
   const pick = (h) => {
     setOpen(false)
-    setHits([])
     onAdd(h.username)
   }
   const keys = (e) => {
-    if (!shown) return
+    if (!shown) {
+      if (e.key === 'ArrowDown') setOpen(true)
+      return
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const n = hits.length
@@ -61,7 +64,7 @@ export default function CreatorInput({ magId, value, onChange, onAdd }) {
           autoComplete="off" role="combobox" aria-expanded={shown} aria-controls={listId} aria-autocomplete="list"
           aria-activedescendant={shown && active >= 0 ? `${listId}-${active}` : undefined}
           onChange={(e) => { onChange(e.target.value); setOpen(true) }} onKeyDown={keys}
-          onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+          onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
         <button className="btn primary">{t('Add')}</button>
         {shown && (
           <ul className="suggest" id={listId} role="listbox" aria-label={t('Suggestions')}>

@@ -120,3 +120,9 @@ SECRET_KEY = _secret()
 # Test accounts start empty at every login and can be cleared from Settings, so testers can run
 # the study flow several times in a row. Empty = no test accounts.
 TEST_CODES = {c.strip().upper() for c in os.getenv("TEST_CODES", ",".join(f"TEST{i}" for i in range(1, 11))).split(",") if c.strip()}
+
+# Creators offered as soon as the "Add a creator" field is focused (User Study II, Appendix C).
+STUDY_CREATORS = [c.strip().lstrip("@").lower() for c in os.getenv("STUDY_CREATORS", ",".join([
+    "smittenkitchen", "nasa", "ottolenghi", "natgeo", "nprmusic", "reuters", "olympics", "fotografiska.stockholm",
+    "nationalmuseumswe", "naturhistoriska", "skansen", "svt", "goteborgsposten", "swewnt", "kimkardashian",
+    "oliviarodrigo"])).split(",") if c.strip()]

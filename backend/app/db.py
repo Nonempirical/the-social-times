@@ -148,6 +148,8 @@ def init_db():
         c.execute("ALTER TABLE subscriptions ADD COLUMN group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL")
     if "orientation" not in [r["name"] for r in c.execute("PRAGMA table_info(magazines)")]:
         c.execute("ALTER TABLE magazines ADD COLUMN orientation TEXT DEFAULT 'portrait'")
+    if "study_step" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
+        c.execute("ALTER TABLE users ADD COLUMN study_step INTEGER DEFAULT 0")  # 0..2: which version of the study
     if c.execute("PRAGMA user_version").fetchone()[0] < 1:
         # one-off: profiles cut short by the old pinned-post bug are loaded again
         c.execute("UPDATE creators SET status='queued', last_fetched_at=NULL WHERE source='instagram' AND post_count<6")

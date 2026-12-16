@@ -78,7 +78,8 @@ def slots_for(page_limit: int) -> int:
 
 def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
-    prefs = merged_prefs(mag["prefs"])
+    from . import study  # here, as study imports this module
+    prefs = study.apply(merged_prefs(mag["prefs"]), study.version_of_user(mag["user_id"]))
     days = INTERVAL_DAYS.get(mag["interval"], 7)
     subs = q("SELECT * FROM subscriptions WHERE magazine_id=?", (mag["id"],))
     if not subs:
