@@ -191,6 +191,14 @@ def init_db():
         # each creator now brings its 30 newest posts (was 4): load everyone in full once more
         c.execute("UPDATE creators SET last_fetched_at=NULL WHERE source='instagram'")
         c.execute("PRAGMA user_version=4")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 5:
+        # "local" news merged into "news": rename it in stored labels; parsed prompts are worked out again
+        from .topics import norm_topics
+        for sc, t in c.execute("SELECT shortcode, topics FROM post_labels WHERE topics LIKE '%\"local\"%'").fetchall():
+            c.execute("UPDATE post_labels SET topics=? WHERE shortcode=?", (json.dumps(norm_topics(json.loads(t))), sc))
+        c.execute("DELETE FROM prompt_intents")
+        c.execute("DELETE FROM relevance")
+        c.execute("PRAGMA user_version=5")
 
 
 def backup(dest) -> None:

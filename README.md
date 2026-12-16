@@ -164,7 +164,7 @@ change under "What matters most… (advanced)":
 |---|---|
 | creator level | the level the participant drags each creator into: 5 always, 4 often, 3 normal, 2 sometimes, 1 rarely (0.9, 0.7, 0.5, 0.3, 0.1); creators in the same level are equal |
 | relevance | Claude's score against the participant's own words |
-| importance | 1 when the post has a ticked topic ("Most important to me": life events, everyday moments, travel & holidays, news & events, hobbies & sports, tips & how-tos); engagement counts only in its own row |
+| importance | 1 when the post has a ticked topic ("Most important to me": life events, travel & holidays, hobbies & DIY, tips & how-tos, everyday moments, news, upcoming events, sports) |
 | engagement | percentile of likes + 3×comments *within that creator's own posts*, so a grandchild with 30 likes competes fairly with a celebrity |
 | recency | exponential decay over the issue window |
 

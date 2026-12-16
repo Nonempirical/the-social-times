@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import config, llm
 from .db import jload, parse_dt, q
-from .topics import TOPICS
+from .topics import TOPICS, norm_topics
 
 INTERVAL_DAYS = {"day": 1, "week": 7, "month": 30}
 
@@ -85,7 +85,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
         if p["topics"] is None:  # not labelled yet, or before topics existed
             p.update(llm.heuristic_label(p), description=p["description"] or "")
         else:
-            p["topics"] = jload(p["topics"], [])
+            p["topics"] = norm_topics(jload(p["topics"], []))
 
     # engagement percentile per creator (over everything cached for that creator)
     by_creator: dict[str, list[float]] = {}
@@ -118,10 +118,9 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
     rel = llm.relevance(prefs["prompt"], in_window, owner=mag["id"])
 
     ct_global = prefs["content_types"]
-    imp = {k: bool(v) for k, v in prefs["importance"].items() if k in TOPICS}  # old saved keys (high_engagement) are ignored
+    imp = {k: bool(v) for k, v in prefs["importance"].items() if k in TOPICS}  # the ticked topics
     w = {k: max(0.0, float(prefs["weights"].get(k, 0))) for k in COMPONENTS}
-    has_imp = any(imp.values())
-    if not has_imp:
+    if not any(imp.values()):
         w["importance"] = 0.0
     wsum = sum(w.values()) or 1.0
 

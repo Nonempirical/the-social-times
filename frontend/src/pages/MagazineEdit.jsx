@@ -242,8 +242,8 @@ export default function MagazineEdit() {
 
   const p = form.prefs
   // a choice whose key joins several topics with + sets all of them
-  const toggles = (items, values, onChange, list = false) => (
-    <div className={`checks${list ? ' list' : ''}`}>
+  const toggles = (items, values, onChange) => (
+    <div className="checks">
       {items.map(([k, label]) => (
         <label key={k} className="check">
           <input type="checkbox" checked={k.split('+').every((x) => values[x])}
@@ -439,7 +439,7 @@ export default function MagazineEdit() {
             </fieldset>}
             {showChecks && <fieldset>
               <legend>{t('Most important to me')}</legend>
-              {toggles(IMPORTANCE, p.importance, (v) => setPrefs({ importance: v }), true)}
+              {toggles(IMPORTANCE, p.importance, (v) => setPrefs({ importance: v }))}
             </fieldset>}
             {showPrompt && <div className="field">
               <label htmlFor="m-prompt">{t('In your own words')}</label>
