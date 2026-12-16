@@ -29,15 +29,15 @@ input:not([type='checkbox']):not([type='range']):focus-visible, textarea:focus-v
 /* frame */
 .shell { min-height: 100vh; display: flex; flex-direction: column; max-width: 1200px; margin: 0 auto; padding: 0 2rem; }
 .topbar { display: flex; align-items: center; gap: 0.5rem 2rem; padding: 1.25rem 0 1rem; border-bottom: 1px solid var(--ink); }
-.brand { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.02em; font-style: italic; text-decoration: none; margin-right: auto; }
+.brand { font: 400 1.85rem/1 'Instrument Serif', 'EB Garamond', Georgia, serif; letter-spacing: -0.01em; white-space: nowrap; text-decoration: none; margin-right: auto; }
+.brand i { font-style: italic; }
 .mainnav { display: flex; gap: 1.75rem; }
 .mainnav a { display: flex; align-items: center; min-height: var(--control); text-decoration: none; color: var(--muted); border-bottom: 1px solid transparent; }
 .mainnav a:hover { color: var(--ink); }
 .mainnav a.active { color: var(--ink); border-bottom-color: var(--ink); }
-.brand-hand { font-family: 'Caveat', cursive; font-style: normal; font-weight: 600; font-size: 1.7em; line-height: 0; letter-spacing: 0; margin: 0 0.1em 0 -0.05em; position: relative; top: 0.02em; }
-/* a small hand-drawn joining stroke from the o into the c */
-.brand-hand::after { content: ''; position: absolute; left: calc(100% - 0.035em); bottom: 0.47em; width: 0.2em; height: 0.16em;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 16'%3E%3Cpath d='M0 0.2C6 4.2 13 7.6 23 7.9Q25 10.3 23 13.2C12.4 14.6 5 12.6 0 9.2Z' fill='%23121820'/%3E%3C/svg%3E") no-repeat center / 100% 100%; }
+.brand-o { display: inline-block; height: 0.52em; width: auto; margin: 0 -0.03em 0 0; vertical-align: 0; overflow: visible; }
+.brand-o path { fill: none; stroke: currentColor; stroke-width: 4.4; stroke-linecap: round; stroke-linejoin: round; }
+.brand-o .brand-dot { fill: var(--accent); }
 .profile { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: var(--control); min-width: var(--control); font: 400 1rem/1 var(--sans); text-decoration: none; color: var(--muted); }
 .profile:hover { color: var(--ink); text-decoration: underline; }
 .avatar { display: none; }
@@ -244,7 +244,7 @@ dd { margin: 0; }
 @media (max-width: 600px) {
   .shell { padding: 0 1.25rem; }
   .topbar { flex-wrap: wrap; padding-bottom: 0; column-gap: 1rem; }
-  .brand { font-size: 1.125rem; }
+  .brand { font-size: 1.45rem; }
   .mainnav { order: 3; flex: 1; }
   .lang { order: 4; }
   .content { padding-top: 1.75rem; }
@@ -297,7 +297,7 @@ dd { margin: 0; }
 }
 @media (max-width: 360px) {
   .topbar { column-gap: 0.75rem; }
-  .brand { font-size: 1rem; }
+  .brand { font-size: 1.3rem; }
 }
 
 /* label shown at once on hover or keyboard focus (data-tip) */

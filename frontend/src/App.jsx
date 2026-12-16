@@ -59,7 +59,14 @@ export default function App() {
       <div className="shell">
         <header className="topbar">
           <Link to="/" className="brand" aria-label="The Social Times">
-            <span aria-hidden>The S<span className="brand-hand">o</span>cial Times</span>
+            <span aria-hidden>
+              The S
+              <svg className="brand-o" viewBox="0 0 64 56" focusable="false">
+                <circle className="brand-dot" cx="35" cy="34" r="17" />
+                <path d="M46 17C43 7 28 4 18 15C7 27 9 48 23 50C37 52 48 37 47 21C46.6 15 45 12 42.5 10.5C48 15 55 15.5 63 13" />
+              </svg>
+              cial <i>Times</i>
+            </span>
           </Link>
           {authed && (
             <nav className="mainnav" aria-label={t('Main menu')}>
