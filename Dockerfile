@@ -18,6 +18,10 @@ WORKDIR /app/backend
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && python -m playwright install --with-deps chromium \
     && chmod -R a+rX /ms-playwright
+# the embedding model for version A goes into the image, so it uses no room on the data volume
+ENV EMBED_CACHE_DIR=/app/models
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/models')" \
+    && chmod -R a+rwX /app/models
 COPY backend/app ./app
 COPY --from=web /web/dist /app/frontend/dist
 COPY docker-entrypoint.sh /usr/local/bin/

@@ -258,7 +258,7 @@ typing filters the list.
 
 One AI call turns the description into preferences (topics to boost or drop, leave out ads or kinds of
 post, themes). Every post is scored at once from its cached labels and a local multilingual embedding
-(`EMBED_MODEL`, fastembed/ONNX, downloaded once into `DATA_DIR/models`, about 220 MB; `EMBEDDINGS=false`
+(`EMBED_MODEL`, fastembed/ONNX, about 220 MB, built into the Docker image so the data volume stays free; locally downloaded once into `DATA_DIR/models`; `EMBEDDINGS=false`
 turns it off). The best `RERANK_TOP` (20) posts are then read by the AI in the background, with the picture
 when there is hardly any caption, and the preview refines itself. Without an AI key, keywords read the
 description.

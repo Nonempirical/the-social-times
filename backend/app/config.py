@@ -138,4 +138,5 @@ STUDY_CREATOR_NAMES = {
 # Version A: local embeddings for the description's themes (embed.py). Multilingual, about 220 MB.
 EMBEDDINGS = _bool("EMBEDDINGS", True)
 EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2").strip()
+EMBED_CACHE_DIR = os.getenv("EMBED_CACHE_DIR", "").strip() or str(DATA_DIR / "models")  # the Docker image sets /app/models
 RERANK_TOP = int(_float("RERANK_TOP", 20))  # best posts the AI then reads itself (with the picture if there is little text)

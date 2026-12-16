@@ -3,8 +3,9 @@
 Each post's caption and picture description is turned into a vector once and kept in post_vectors.
 A description then only needs its own few themes embedded, and the cosine similarity is instant.
 The model is multilingual (Swedish, German, English) and runs on the CPU with ONNX (fastembed).
-It is downloaded once into DATA_DIR/models (about 220 MB) and loaded in the background at start;
-until it is ready, keywords are used instead.
+It is part of the Docker image (EMBED_CACHE_DIR, so it takes no room on the data volume); run locally it
+is downloaded once into DATA_DIR/models (about 220 MB). It loads in the background at start; until it is
+ready, keywords are used instead. Vectors are stored as float16 (768 bytes a post).
 """
 import logging
 import threading
@@ -29,7 +30,7 @@ def start() -> None:
         global _model, _state
         try:
             from fastembed import TextEmbedding
-            _model = TextEmbedding(config.EMBED_MODEL, cache_dir=str(config.DATA_DIR / "models"), threads=2)
+            _model = TextEmbedding(config.EMBED_MODEL, cache_dir=config.EMBED_CACHE_DIR, threads=2)
             _state = "ready"
             log.info("embedding model %s ready", config.EMBED_MODEL)
         except Exception:
@@ -62,14 +63,14 @@ def for_posts(posts: list[dict]) -> dict:
     marks = ",".join("?" * len(posts))
     rows = q(f"SELECT shortcode, vec FROM post_vectors WHERE model=? AND shortcode IN ({marks})",
              [config.EMBED_MODEL, *(p["shortcode"] for p in posts)])
-    out = {r["shortcode"]: np.frombuffer(r["vec"], dtype="float32") for r in rows}
+    out = {r["shortcode"]: np.frombuffer(r["vec"], dtype="float16").astype("float32") for r in rows}
     missing = [p for p in posts if p["shortcode"] not in out]
     if missing:
         vecs = _vectors([post_text(p) for p in missing])
         with tx() as c:
             for p, v in zip(missing, vecs):
                 c.execute("INSERT OR REPLACE INTO post_vectors(shortcode, model, vec) VALUES (?,?,?)",
-                          (p["shortcode"], config.EMBED_MODEL, v.tobytes()))
+                          (p["shortcode"], config.EMBED_MODEL, v.astype("float16").tobytes()))
                 out[p["shortcode"]] = v
     return out
 

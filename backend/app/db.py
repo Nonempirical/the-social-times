@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS post_labels (
 CREATE TABLE IF NOT EXISTS post_vectors (
     shortcode TEXT PRIMARY KEY,
     model TEXT NOT NULL,
-    vec BLOB NOT NULL  -- float32 unit vector (embed.py)
+    vec BLOB NOT NULL  -- float16 unit vector (embed.py)
 );
 CREATE TABLE IF NOT EXISTS prompt_intents (
     prompt_hash TEXT PRIMARY KEY,

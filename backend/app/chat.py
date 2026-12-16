@@ -75,6 +75,9 @@ def call(content, schema: dict, max_tokens: int, vision: bool = False) -> dict |
                     return None
                 time.sleep(wait + 0.5)
                 continue
+            if r.status_code == 400 and "expected schema" in r.text:
+                log.info("%s answer did not fit the schema; asking again", NAME)  # happens now and then, e.g. a number as text
+                continue
             if r.status_code != 200:
                 log.warning("%s error %s for %s: %s", NAME, r.status_code, model, r.text[:300])
                 _paused[model] = time.time() + (600 if r.status_code in (401, 403, 404) else 60)

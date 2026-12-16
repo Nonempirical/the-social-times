@@ -284,7 +284,7 @@ REL_SCHEMA = {
 
 
 def prompt_hash(prompt: str) -> str:
-    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|2|{prompt.strip()}".encode()).hexdigest()[:16]
+    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|3|{prompt.strip()}".encode()).hexdigest()[:16]
 
 
 def _rel_prompt(prompt: str, batch: list[dict], labels: dict[str, dict], max_caption: int | None = None) -> str:
@@ -346,9 +346,10 @@ def _intent_prompt(prompt: str) -> str:
         "- exclude_sponsored: true if they don't want ads, sponsored posts or posts selling something.\n"
         "- exclude_kinds: kinds of post to leave out: photo, video, text (text graphics, quotes), "
         "shared (memes, reposts, screenshots).\n"
-        "- themes / avoid_themes: the specific subjects they want / don't want, as short phrases of 1 to 5 words "
-        "(e.g. \"space exploration\", \"baking recipes\", \"celebrity gossip\"). Write each phrase in English and, "
-        "if the description is in another language, add it in that language too."
+        "- themes / avoid_themes: every specific subject they mention wanting / not wanting, also when a topic "
+        "above covers it, as short phrases of 1 to 5 words (e.g. \"weddings\", \"space exploration\", \"celebrity gossip\"). "
+        "One subject per phrase, in English; if the description is in another language, add the same subject in "
+        "that language as a separate phrase."
     )
 
 
