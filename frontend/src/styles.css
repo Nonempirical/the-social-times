@@ -31,7 +31,10 @@ h3 { font-size: 1rem; font-weight: 500; }
 .mainnav a { display: flex; align-items: center; min-height: var(--control); text-decoration: none; color: var(--muted); border-bottom: 1px solid transparent; }
 .mainnav a:hover { color: var(--ink); }
 .mainnav a.active { color: var(--ink); border-bottom-color: var(--ink); }
-.brand-hand { font-family: 'Caveat', cursive; font-style: normal; font-weight: 600; font-size: 1.7em; line-height: 0; letter-spacing: 0; margin: 0 -0.01em 0 -0.05em; position: relative; top: 0.02em; }
+.brand-hand { font-family: 'Caveat', cursive; font-style: normal; font-weight: 600; font-size: 1.7em; line-height: 0; letter-spacing: 0; margin: 0 0.1em 0 -0.05em; position: relative; top: 0.02em; }
+/* a small hand-drawn joining stroke from the o into the c */
+.brand-hand::after { content: ''; position: absolute; left: calc(100% - 0.07em); bottom: 0.47em; width: 0.21em; height: 0.11em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 12'%3E%3Cpath d='M1 3C7 9.5 14 10 23 5' fill='none' stroke='%23121820' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / 100% 100%; }
 .profile { display: flex; align-items: center; gap: 0.5rem; min-height: var(--control); font: 400 0.8125rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; text-decoration: none; color: var(--muted); }
 .profile:hover { color: var(--ink); text-decoration: underline; }
 .avatar { display: none; }
