@@ -20,7 +20,6 @@ const WEIGHTS = [
   ['recency', 'How recent'],
 ]
 const MAX_POSTS = [0, 1, 2, 3, 4] // 0 = no limit
-const TEXT_SIZES = [80, 90, 100, 110, 120, 130, 140, 150, 160]
 const FONTS = ['Garamond', 'Times New Roman', 'Arial', 'Roboto', 'Atkinson Hyperlegible']
 // three levels (User Study II); stored on the server's 1-5 scale as 5, 3 and 1
 const LEVELS = [5, 3, 1]
@@ -352,9 +351,13 @@ export default function MagazineEdit() {
             </div>
             <div className="field-row">
               <div className="field">
-                <label htmlFor="m-size">{t('Text size')}</label>
-                <Select id="m-size" value={form.text_size} onChange={(v) => setForm({ ...form, text_size: v })}
-                  options={TEXT_SIZES.map((n) => [n, `${n} %`])} />
+                <label htmlFor="m-size">{t('Text size: {n}%', { n: form.text_size })}</label>
+                <div className="slider-row">
+                  <span aria-hidden>A</span>
+                  <input id="m-size" type="range" min="80" max="160" step="10" value={form.text_size}
+                    onChange={(e) => setForm({ ...form, text_size: +e.target.value })} />
+                  <span aria-hidden className="big-a">A</span>
+                </div>
               </div>
               <div className="field">
                 <label htmlFor="m-font">{t('Typography')}</label>
