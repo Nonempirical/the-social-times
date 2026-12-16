@@ -24,7 +24,9 @@ export default function Dashboard() {
     <div className="page">
       <div className="page-head">
         <h1>{user.name ? t('Welcome back, {name}!', { name: user.name }) : t('Welcome back!')}</h1>
-        <Link className="btn" to={mags.length === 1 ? `/magazines/${mags[0].id}` : '/magazines'}>{t('Edit magazine')}</Link>
+        {latest && mags.length > 0 && (
+          <Link className="btn" to={mags.length === 1 ? `/magazines/${mags[0].id}` : '/magazines'}>{t('Edit magazine')}</Link>
+        )}
       </div>
       <section className="card notice">
         <div>
