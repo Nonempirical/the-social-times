@@ -31,6 +31,8 @@ const TEXTS = {
   'All posts': ['Alla inlägg', 'Alle Beiträge'],
   'Average amount': ['Ett genomsnittligt antal', 'Durchschnittliche Menge'],
   'Few posts': ['Få inlägg', 'Wenige Beiträge'],
+  'Load new posts from @{u}': ['Hämta nya inlägg från @{u}', 'Neue Beiträge von @{u} laden'],
+  'Remove @{u} from this magazine': ['Ta bort @{u} från tidningen', '@{u} aus diesem Magazin entfernen'],
   // login
   'Log in to your account': ['Logga in på ditt konto', 'In deinem Konto anmelden'],
   'Welcome! Please enter the participant code you received from the study team.': ['Välkommen! Ange deltagarkoden du fick av studieteamet.', 'Willkommen! Bitte gib den Teilnahmecode ein, den du vom Studienteam bekommen hast.'],
