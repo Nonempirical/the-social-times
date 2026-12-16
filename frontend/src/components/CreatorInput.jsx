@@ -63,7 +63,7 @@ export default function CreatorInput({ magId, value, onChange, onAdd, known = ''
 
   return (
     <form className="field" onSubmit={(e) => { e.preventDefault(); if (value.trim()) { setOpen(false); onAdd(value) } }}>
-      <label htmlFor="new-sub">{t('Add a creator (public profiles only)')}</label>
+      <label htmlFor="new-sub">{t('Add a creator')}</label>
       <div className="inline-form suggest-wrap">
         <input id="new-sub" value={value} placeholder={t('@username or profile link')} autoCapitalize="none" autoCorrect="off"
           autoComplete="off" role="combobox" aria-expanded={shown} aria-controls={listId} aria-autocomplete="list"

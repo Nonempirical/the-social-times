@@ -119,6 +119,7 @@ const TEXTS = {
   'already added': ['redan tillagd', 'schon hinzugefügt'],
   'Add 1 creator': ['Lägg till 1 konto', '1 Konto hinzufügen'],
   'Add {n} creators': ['Lägg till {n} konton', '{n} Konten hinzufügen'],
+  'Add a creator': ['Lägg till ett konto', 'Konto hinzufügen'],
   'Add a creator (public profiles only)': ['Lägg till ett konto (endast offentliga profiler)', 'Konto hinzufügen (nur öffentliche Profile)'],
   '@username or profile link': ['@användarnamn eller profillänk', '@Name oder Profil-Link'],
   'Delete group': ['Ta bort grupp', 'Gruppe löschen'],
