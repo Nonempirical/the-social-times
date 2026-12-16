@@ -67,8 +67,10 @@ export default function MagazineEdit() {
   // description (the AI reads it once saved). Leaving the page saves what is still pending.
   useEffect(() => {
     if (!form || !saved.current || (JSON.stringify(form) === saved.current && levels === null)) return
-    const typing = form.prefs.prompt !== JSON.parse(saved.current).prefs.prompt || form.title !== JSON.parse(saved.current).title
-    const timer = setTimeout(() => saveRef.current?.(), typing ? 1000 : 300)
+    const last = JSON.parse(saved.current)
+    // the description waits for a pause in typing (each saved version is read by the AI); leaving the field saves at once
+    const delay = form.prefs.prompt !== last.prefs.prompt ? 2500 : form.title !== last.title ? 1000 : 300
+    const timer = setTimeout(() => saveRef.current?.(), delay)
     return () => clearTimeout(timer)
   }, [form, levels, savedTick])
   useEffect(() => {
@@ -463,6 +465,7 @@ export default function MagazineEdit() {
               <label htmlFor="m-prompt">{t('In your own words')}</label>
               <p className="hint">{t("Describe what you want to see, and what you don't.")}</p>
               <textarea id="m-prompt" rows={4} value={p.prompt} onChange={(e) => setPrefs({ prompt: e.target.value })}
+                onBlur={() => dirtyRef.current && saveRef.current?.()}
                 placeholder={t('Example: Show me family news like birthdays, new babies and trips. Leave out ads, memes and food photos.')} />
             </div>}
             {full && <details>

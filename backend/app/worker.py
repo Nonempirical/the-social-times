@@ -291,7 +291,7 @@ def cleanup_old_posts():
             (config.MEDIA_DIR / p["image_file"]).unlink(missing_ok=True)
     with tx() as c:
         for p in old:
-            for table in ("posts", "post_labels", "relevance"):
+            for table in ("posts", "post_labels", "relevance", "post_vectors"):
                 c.execute(f"DELETE FROM {table} WHERE shortcode=?", (p["shortcode"],))
     if old:
         log.info("deleted %d old posts", len(old))

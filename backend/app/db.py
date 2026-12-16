@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS post_labels (
     source TEXT,
     labelled_at TEXT
 );
+CREATE TABLE IF NOT EXISTS post_vectors (
+    shortcode TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    vec BLOB NOT NULL  -- float32 unit vector (embed.py)
+);
+CREATE TABLE IF NOT EXISTS prompt_intents (
+    prompt_hash TEXT PRIMARY KEY,
+    intent TEXT NOT NULL,  -- JSON: what a free-text description asks for (llm.prompt_intent)
+    source TEXT
+);
 CREATE TABLE IF NOT EXISTS relevance (
     shortcode TEXT NOT NULL,
     prompt_hash TEXT NOT NULL,

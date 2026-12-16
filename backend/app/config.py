@@ -134,3 +134,8 @@ STUDY_CREATOR_NAMES = {
     "svt": "SVT", "goteborgsposten": "Göteborgs-Posten", "swewnt": "Damlandslaget", "kimkardashian": "Kim Kardashian",
     "oliviarodrigo": "Olivia Rodrigo",
 }
+
+# Version A: local embeddings for the description's themes (embed.py). Multilingual, about 220 MB.
+EMBEDDINGS = _bool("EMBEDDINGS", True)
+EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2").strip()
+RERANK_TOP = int(_float("RERANK_TOP", 20))  # best posts the AI then reads itself (with the picture if there is little text)

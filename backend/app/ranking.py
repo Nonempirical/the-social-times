@@ -128,8 +128,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
             break
     start = now - timedelta(days=window)
 
-    labels = {p["shortcode"]: {"kind": p["kind"], "description": p["description"] or "", "topics": p["topics"]} for p in in_window}
-    rel = llm.relevance(prefs["prompt"], in_window, labels)
+    rel = llm.relevance(prefs["prompt"], in_window, owner=mag["id"])
 
     ct_global = prefs["content_types"]
     imp = prefs["importance"]
@@ -162,6 +161,8 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
             excluded = "sponsored posts are switched off"
         elif not ct[KINDS[kind][0]]:
             excluded = KINDS[kind][1]
+        elif rel[p["shortcode"]]["excluded"]:
+            excluded = rel[p["shortcode"]]["excluded"]
         elif prefs["prompt"].strip() and comp["relevance"] < 0.15:
             excluded = "your description excludes this"
         ranked.append({

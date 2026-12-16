@@ -4,8 +4,10 @@
    post_labels). Looks at image + caption and returns the content kind
    (photo / shared), a life-event and a holiday score, and a one-line
    description of the image.
-2. relevance(): per magazine prompt (cached by prompt hash). Text-only call
-   that scores each post 0..1 against the participant's own words.
+2. relevance(): version A. One call turns the participant's own words into preferences (topics to boost
+   or drop, ads and kinds to leave out, themes); posts are scored at once from their labels and local
+   embeddings (embed.py), and the best few are read by the AI in the background (with the picture when
+   there is little caption).
 
 Without OPENAI_API_KEY, GROQ_API_KEY or ANTHROPIC_API_KEY every function falls back to the heuristics below,
 so the prototype keeps working (just less cleverly).
@@ -21,7 +23,7 @@ import threading
 from PIL import Image
 
 from . import chat, config
-from .db import now_iso, q, tx
+from .db import ex, now_iso, q, tx
 from .topics import SHARED, SPONSORED, TOPICS, topics_in
 
 log = logging.getLogger("llm")
@@ -106,6 +108,9 @@ def heuristic_label(post: dict) -> dict:
 
 def _terms(prompt: str) -> tuple[set, set]:
     p = re.sub(r"['’]", "", prompt.lower())  # don't -> dont
+    # phrases that mean "not" -> "no"
+    p = re.sub(r"\b(?:leave out|leave off|skip|avoid|exclude|hide|get rid of|rather not|no more|stop showing|"
+               r"slipp(?:a)?|hoppa över|undvik|ta bort|lass(?:t)? weg|überspring\w*|vermeide\w*|ohne)\b", " no ", p)
     neg, pos = set(), set()
     for clause in re.split(r"[.,;!?\n]| but | men | aber | sondern ", p):
         words = re.findall(r"[a-zåäöé]+", clause)
@@ -250,6 +255,7 @@ def label_posts(shortcodes: list[str]):
                 " labelled_at) VALUES (?,?,?,?,?,?,?)",
                 (sc, lab["kind"], int(lab["sponsored"]), json.dumps(lab["topics"]), lab.get("description", ""), src, now_iso()),
             )
+            c.execute("DELETE FROM post_vectors WHERE shortcode=?", (sc,))  # made again from the new description
 
 
 # --------------------------------------------------------------------------
@@ -307,8 +313,169 @@ def _scores(data: dict | None, batch: list[dict]) -> dict[str, dict]:
             for x in (data or {}).get("scores", []) if x["id"] in ids}
 
 
-# OpenAI and Groq score in the background and fill the cache (Groq's free limit makes it take minutes).
-_bg: dict[str, int] = {}  # prompt hash -> posts still to score
+# --------------------------------------------------------------------------
+# Version A: what a description asks for (one call per description), then a fast score per post
+# from the cached labels and local embeddings; the AI reads only the best few posts itself.
+# --------------------------------------------------------------------------
+KINDS = ["photo", "video", "text", "shared"]
+INTENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "boost_topics": {"type": "array", "items": {"type": "string", "enum": list(TOPICS)}},
+        "drop_topics": {"type": "array", "items": {"type": "string", "enum": list(TOPICS)}},
+        "exclude_sponsored": {"type": "boolean"},
+        "exclude_kinds": {"type": "array", "items": {"type": "string", "enum": KINDS}},
+        "themes": {"type": "array", "items": {"type": "string"}},
+        "avoid_themes": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["boost_topics", "drop_topics", "exclude_sponsored", "exclude_kinds", "themes", "avoid_themes"],
+    "additionalProperties": False,
+}
+EMPTY_INTENT = {"boost_topics": [], "drop_topics": [], "exclude_sponsored": False, "exclude_kinds": [],
+                "themes": [], "avoid_themes": []}
+
+
+def _intent_prompt(prompt: str) -> str:
+    return (
+        "A reader gets a short printed magazine with Instagram posts from accounts they follow. In their own words "
+        "they described what they want to see and what not:\n"
+        f"<reader_description>\n{prompt}\n</reader_description>\n\n"
+        "Turn this into preferences. Only include what the description actually says; leave lists empty otherwise.\n"
+        "- boost_topics / drop_topics: topics they want more of / want left out, from:\n"
+        + "\n".join(f"    {k}: {d}" for k, (d, _) in TOPICS.items()) + "\n"
+        "- exclude_sponsored: true if they don't want ads, sponsored posts or posts selling something.\n"
+        "- exclude_kinds: kinds of post to leave out: photo, video, text (text graphics, quotes), "
+        "shared (memes, reposts, screenshots).\n"
+        "- themes / avoid_themes: the specific subjects they want / don't want, as short phrases of 1 to 5 words "
+        "(e.g. \"space exploration\", \"baking recipes\", \"celebrity gossip\"). Write each phrase in English and, "
+        "if the description is in another language, add it in that language too."
+    )
+
+
+_AD_WORDS = re.compile(r"^(?:ad|advert|advertisement|advertising|sponsor|sponsored|commercial|promo|reklam|annons|werbung|anzeige|marketing)")
+_KIND_WORDS = {"shared": r"^(?:meme|repost|screenshot|regram)", "video": r"^(?:video|reel|film)", "text": r"^(?:quote|citat|zitat|text)"}
+
+
+def heuristic_intent(prompt: str) -> dict:
+    pos, neg = _terms(prompt)
+    out = {k: (list(v) if isinstance(v, list) else v) for k, v in EMPTY_INTENT.items()}
+    out["boost_topics"] = topics_in(" ".join(sorted(pos)))
+    out["drop_topics"] = [k for k in topics_in(" ".join(sorted(neg))) if k not in out["boost_topics"]]
+    out["exclude_sponsored"] = any(_AD_WORDS.match(w) for w in neg)
+    out["exclude_kinds"] = [k for k, r in _KIND_WORDS.items() if any(re.match(r, w) for w in neg)]
+    used = lambda w: _AD_WORDS.match(w) or any(re.match(r, w) for r in _KIND_WORDS.values())
+    out["themes"] = sorted(w for w in pos if not used(w))
+    out["avoid_themes"] = sorted(w for w in neg if not used(w))
+    return out
+
+
+def prompt_intent(prompt: str) -> tuple[dict, str]:
+    """What the description asks for, and whether the AI ("llm") or keywords ("heuristic") read it. Cached."""
+    h = prompt_hash(prompt)
+    row = q("SELECT intent, source FROM prompt_intents WHERE prompt_hash=?", (h,))
+    if row:
+        return json.loads(row[0]["intent"]), row[0]["source"]
+    data = None
+    if config.USE_CHAT_API:
+        data = chat.call(_intent_prompt(prompt), INTENT_SCHEMA, 800)
+    elif config.LLM_ENABLED:
+        data = _call([{"type": "text", "text": _intent_prompt(prompt)}], INTENT_SCHEMA, 1500)
+    if data:
+        intent = EMPTY_INTENT | {k: data.get(k, v) for k, v in EMPTY_INTENT.items()}
+        intent["boost_topics"] = [t for t in intent["boost_topics"] if t in TOPICS]
+        intent["drop_topics"] = [t for t in intent["drop_topics"] if t in TOPICS and t not in intent["boost_topics"]]
+        intent["exclude_kinds"] = [k for k in intent["exclude_kinds"] if k in KINDS]
+        intent["themes"] = [str(x)[:60] for x in intent["themes"]][:12]
+        intent["avoid_themes"] = [str(x)[:60] for x in intent["avoid_themes"]][:12]
+        src = "llm"
+    else:
+        intent, src = heuristic_intent(prompt), "heuristic"
+    if src == "llm" or not config.LLM_ENABLED:  # keyword readings are retried once the AI is back
+        ex("INSERT OR REPLACE INTO prompt_intents(prompt_hash, intent, source) VALUES (?,?,?)", (h, json.dumps(intent), src))
+    return intent, src
+
+
+def _norm(sim: float) -> float:
+    """Cosine similarity of a post and a theme -> 0 (unrelated) .. 1 (clearly about it)."""
+    return max(0.0, min(1.0, (sim - 0.2) / 0.35))
+
+
+def _fast_scores(prompt: str, posts: list[dict]) -> dict[str, dict]:
+    from . import embed
+    intent, src = prompt_intent(prompt)
+    vecs = embed.for_posts(posts)
+    want = embed.themes(intent["themes"]) if vecs else None
+    avoid = embed.themes(intent["avoid_themes"]) if vecs else None
+    boost, drop = set(intent["boost_topics"]), set(intent["drop_topics"])
+    out = {}
+    for p in posts:
+        text = ((p.get("caption") or "") + " " + (p.get("description") or "")).lower()
+        topics = set(p.get("topics") or [])
+        v = vecs.get(p["shortcode"])
+        if v is not None and want is not None:
+            sp, wi = max(((float(want[i] @ v), i) for i in range(len(want))), default=(0.0, -1))
+        else:
+            hits = [t for t in intent["themes"] if t.lower().rstrip("s") in text]
+            sp, wi = (0.55, intent["themes"].index(hits[0])) if hits else (0.0, -1)
+        if v is not None and avoid is not None:
+            sn, ai = max(((float(avoid[i] @ v), i) for i in range(len(avoid))), default=(0.0, -1))
+        else:
+            hits = [t for t in intent["avoid_themes"] if t.lower().rstrip("s") in text]
+            sn, ai = (0.55, intent["avoid_themes"].index(hits[0])) if hits else (0.0, -1)
+        pos = max(0.8 if topics & boost else 0.0, _norm(sp))
+        neg = max(0.9 if topics & drop else 0.0, _norm(sn))
+        score = max(0.0, min(1.0, 0.5 + 0.5 * pos - 0.5 * neg))
+        excluded = None
+        if intent["exclude_sponsored"] and p.get("sponsored"):
+            excluded = "you asked to leave out ads"
+        elif ("video" if p.get("is_video") else p.get("kind")) in intent["exclude_kinds"]:
+            excluded = "your description leaves out this kind of post"
+        if neg >= pos and neg > 0.3:
+            reason = f"you'd rather not see {intent['avoid_themes'][ai]}" if ai >= 0 and _norm(sn) >= 0.9 * neg \
+                else "you excluded " + ", ".join(sorted(topics & drop))
+        elif pos > 0.3:
+            reason = f"about {intent['themes'][wi]}" if wi >= 0 and _norm(sp) >= 0.9 * pos \
+                else "mentions " + ", ".join(sorted(topics & boost))
+        else:
+            reason = "nothing in your description applies"
+        out[p["shortcode"]] = {"score": score, "reason": reason, "source": f"fast-{src}", "excluded": excluded}
+    return out
+
+
+def _rerank_batch(prompt: str, batch: list[dict]) -> dict[str, dict]:
+    """The AI reads a few posts itself; the picture goes along when there is hardly any caption."""
+    labels = {p["shortcode"]: p for p in batch}
+    bare = [p for p in batch if len(p.get("caption") or "") < 40 and p.get("image_file")]
+    if config.USE_CHAT_API:
+        got = {}
+        wordy = [p for p in batch if p not in bare]
+        if wordy:
+            got |= _scores(chat.call(_rel_prompt(prompt, wordy, labels, 400), REL_SCHEMA, 1500), wordy)
+        for p in bare:
+            blk = _img_block(config.MEDIA_DIR / p["image_file"])
+            if not blk or not chat.available(config.CHAT_VISION_MODEL):
+                continue
+            data = chat.call([
+                {"type": "text", "text": _rel_prompt(prompt, [p], labels, 400)
+                 + '\nThe picture of this post is attached. Answer as JSON: {"scores": [{"id": "...", "score": 0.0, "reason": "..."}]}'},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + blk["source"]["data"]}},
+            ], {}, 300, vision=True)
+            try:
+                got |= _scores(data, [p])
+            except (TypeError, KeyError, ValueError):
+                continue
+        return got
+    content = [{"type": "text", "text": _rel_prompt(prompt, batch, labels)}]
+    for p in bare:
+        blk = _img_block(config.MEDIA_DIR / p["image_file"])
+        if blk:
+            content += [{"type": "text", "text": f"Picture of post {p['shortcode']}:"}, blk]
+    return _scores(_call(content, REL_SCHEMA, 3000), batch)
+
+
+# The rerank runs in the background and fills the cache; the preview shows the fast scores meanwhile.
+_bg: dict[str, int] = {}  # prompt hash -> posts still to read
+_wanted: dict = {}  # magazine -> prompt hash it currently needs; runs for older descriptions stop
 _bg_lock = threading.Lock()
 
 
@@ -316,65 +483,60 @@ def scoring_left(prompt: str) -> int:
     return _bg.get(prompt_hash((prompt or "").strip()), 0)
 
 
-def _score_in_background(h: str, prompt: str, posts: list[dict], labels: dict[str, dict]):
+def _rerank_in_background(owner, h: str, prompt: str, posts: list[dict]):
     with _bg_lock:
-        if h in _bg or not chat.available():
+        _wanted[owner] = h
+        if h in _bg or (config.USE_CHAT_API and not chat.available()):
             return
         _bg[h] = len(posts)
 
     def run():
         try:
-            for i in range(0, len(posts), 12):
-                batch = posts[i:i + 12]
-                got = _scores(chat.call(_rel_prompt(prompt, batch, labels, 400), REL_SCHEMA, 2500), batch)
+            step = 6 if config.USE_CHAT_API else 20
+            for i in range(0, len(posts), step):
+                if h not in _wanted.values():  # the participant changed the description: stop
+                    log.info("rerank for an old description stopped")
+                    return
+                batch = posts[i:i + step]
+                got = _rerank_batch(prompt, batch)
                 if not got:
-                    chat.pause()  # don't start over at once; keywords are used meanwhile
+                    if config.USE_CHAT_API:
+                        chat.pause()
                     return
                 with tx() as c:
                     for sc, v in got.items():
-                        c.execute("INSERT OR REPLACE INTO relevance VALUES (?,?,?,?,?)",
-                                  (sc, h, v["score"], v["reason"], v["source"]))
+                        c.execute("INSERT OR REPLACE INTO relevance VALUES (?,?,?,?,?)", (sc, h, v["score"], v["reason"], "llm"))
                 _bg[h] = max(0, _bg[h] - len(batch))
         except Exception:
-            log.exception("background scoring failed")
-            chat.pause()
+            log.exception("background rerank failed")
         finally:
             _bg.pop(h, None)
 
-    threading.Thread(target=run, name="scorer", daemon=True).start()
+    threading.Thread(target=run, name="rerank", daemon=True).start()
 
 
-def relevance(prompt: str, posts: list[dict], labels: dict[str, dict]) -> dict[str, dict]:
-    """Returns {shortcode: {score, reason, source}}; uses and fills the cache."""
+def relevance(prompt: str, posts: list[dict], owner=None) -> dict[str, dict]:
+    """{shortcode: {score, reason, source, excluded}} for version A. Fast, from the description's intent;
+    the best RERANK_TOP posts get the AI's own reading once it is there (blended in)."""
     prompt = (prompt or "").strip()
     if not prompt:
-        return {p["shortcode"]: {"score": 0.5, "reason": "no description given", "source": "none"} for p in posts}
+        return {p["shortcode"]: {"score": 0.5, "reason": "no description given", "source": "none", "excluded": None} for p in posts}
+    out = _fast_scores(prompt, posts)
+    if not config.LLM_ENABLED or config.RERANK_TOP <= 0:
+        return out
     h = prompt_hash(prompt)
-    out = {}
-    if posts:
-        marks = ",".join("?" * len(posts))
-        for r in q(f"SELECT * FROM relevance WHERE prompt_hash=? AND shortcode IN ({marks})",
-                   [h] + [p["shortcode"] for p in posts]):
-            out[r["shortcode"]] = {"score": r["score"], "reason": r["reason"], "source": r["source"]}
-    missing = [p for p in posts if p["shortcode"] not in out]
-    fresh: dict[str, dict] = {}
-    if missing and config.USE_CHAT_API:
-        _score_in_background(h, prompt, missing, labels)
-    elif missing and config.LLM_ENABLED:
-        for i in range(0, len(missing), 40):
-            batch = missing[i:i + 40]
-            fresh |= _scores(_call([{"type": "text", "text": _rel_prompt(prompt, batch, labels)}], REL_SCHEMA), batch)
-    for p in missing:
-        if p["shortcode"] not in fresh:
-            s, r = heuristic_relevance(prompt, p, labels.get(p["shortcode"], {}))
-            fresh[p["shortcode"]] = {"score": s, "reason": r, "source": "heuristic"}
-    if fresh:
-        with tx() as c:
-            for sc, v in fresh.items():
-                # heuristic results are not cached when an LLM is configured, so they get retried later
-                if v["source"] == "heuristic" and config.LLM_ENABLED:
-                    continue
-                c.execute("INSERT OR REPLACE INTO relevance VALUES (?,?,?,?,?)",
-                          (sc, h, v["score"], v["reason"], v["source"]))
-    out.update(fresh)
+    top = sorted((p for p in posts if not out[p["shortcode"]]["excluded"]),
+                 key=lambda p: -out[p["shortcode"]]["score"])[:config.RERANK_TOP]
+    if not top:
+        return out
+    marks = ",".join("?" * len(top))
+    cached = {r["shortcode"]: r for r in q(f"SELECT * FROM relevance WHERE prompt_hash=? AND shortcode IN ({marks})",
+                                           [h, *(p["shortcode"] for p in top)])}
+    for sc, r in cached.items():
+        o = out[sc]
+        o["score"] = 0.4 * o["score"] + 0.6 * r["score"]
+        o["reason"], o["source"] = r["reason"] or o["reason"], "llm"
+    missing = [p for p in top if p["shortcode"] not in cached]
+    if missing:
+        _rerank_in_background(owner, h, prompt, missing)
     return out
