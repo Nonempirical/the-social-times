@@ -108,7 +108,7 @@ def login(body: LoginIn, request: Request):
 def _new_user(code: str) -> dict:
     uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
     ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-       " VALUES (?,?,?,?,?,?,?)", (uid, "The Family Times", "week", 2, json.dumps(study.START_PREFS),
+       " VALUES (?,?,?,?,?,?,?)", (uid, "Slow Social Times", "week", 2, json.dumps(study.START_PREFS),
                                     now_iso(), now_iso()))
     return q1("SELECT * FROM users WHERE id=?", (uid,))
 
