@@ -4,7 +4,6 @@ import { api, fmtDate } from '../api.js'
 import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
 import CreatorInput from '../components/CreatorInput.jsx'
-import FollowingPicker from '../components/FollowingPicker.jsx'
 import PagePreview from '../components/PagePreview.jsx'
 import SaveBar from '../components/SaveBar.jsx'
 import { IssueViewer } from '../components/Viewer.jsx'
@@ -360,7 +359,6 @@ export default function MagazineEdit() {
               </form>
             )}
             <CreatorInput magId={id} value={newSub} onChange={setNewSub} onAdd={addSub} known={subs.map((s) => s.username).join(',')} />
-            {mag.following_lookup && <FollowingPicker magId={id} onAdded={(m) => { setMag(m); setPreviewKey((k) => k + 1) }} />}
             {full && mag.groups.length > 0 && (
               <div className="groups-bar">
                 <span className="small strong">{t('Groups')}</span>

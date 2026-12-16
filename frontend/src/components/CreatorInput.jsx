@@ -88,7 +88,6 @@ export default function CreatorInput({ magId, value, onChange, onAdd, known = ''
           </ul>
         )}
       </div>
-      <p className="hint">{t('Tip: in the Instagram app, open the profile, tap ⋯ and “Copy profile URL”, then paste it here.')}</p>
     </form>
   )
 }
