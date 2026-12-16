@@ -4,7 +4,6 @@ import { getLang, t } from '../i18n.js'
 import Viewer, { pageSize } from './Viewer.jsx'
 
 const LENS = 260
-const CARD_IN = 85.6 / 25.4 // width of a bank card, in inches
 
 // CSS "mm" are not real millimetres on most screens, so people can match a bank card once.
 const guessPpi = () => (/Mac/.test(navigator.platform) && window.devicePixelRatio >= 2 ? 127 : 96)
@@ -16,8 +15,7 @@ export default function PagePreview({ magId, settings, refreshKey }) {
   const [page, setPage] = useState(0)
   const [width, setWidth] = useState(300)
   const [lens, setLens] = useState(null)
-  const [ppi, setPpi] = useState(() => +localStorage.getItem('st_ppi') || guessPpi())
-  const [calibrate, setCalibrate] = useState(false)
+  const [ppi] = useState(() => +localStorage.getItem('st_ppi') || guessPpi())
   const [full, setFull] = useState(false)
   const pointer = useRef('mouse')
   const box = useRef(null)
@@ -100,20 +98,7 @@ export default function PagePreview({ magId, settings, refreshKey }) {
       {doc && <button className="btn" onClick={() => setFull(true)}>{t('Open full screen')}</button>}
       {full && doc && <Viewer title={`${doc.title} – ${t('Preview')}`} doc={doc} startPage={cur} onClose={() => setFull(false)}
         pdf={{ url: `/api/magazines/${magId}/page.pdf`, body: JSON.parse(key) }} />}
-      <p className="hint">
-        {t('Hover over or touch the page to see it at printed size.')}{' '}
-        <button className="link" onClick={() => setCalibrate(!calibrate)}>{calibrate ? t('Done') : t('Size looks off?')}</button>
-      </p>
-      {calibrate && (
-        <div>
-          <p className="hint">{t('Hold a bank card against the screen and move the slider until the box is as wide as the card.')}</p>
-          <div className="a4-card" style={{ width: CARD_IN * ppi }} />
-          <input type="range" min="70" max="200" value={ppi} aria-label={t('Match the box to a bank card')} onChange={(e) => {
-            setPpi(+e.target.value)
-            localStorage.setItem('st_ppi', e.target.value)
-          }} />
-        </div>
-      )}
+      <p className="hint">{t('Hover over or touch the page to see it at printed size.')}</p>
     </div>
   )
 }

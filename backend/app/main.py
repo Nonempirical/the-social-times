@@ -108,7 +108,7 @@ def login(body: LoginIn, request: Request):
 def _new_user(code: str) -> dict:
     uid = ex("INSERT INTO users(code, name, created_at) VALUES (?,?,?)", (code, "", now_iso()))
     ex("INSERT INTO magazines(user_id, title, interval, page_limit, prefs, created_at, updated_at)"
-       " VALUES (?,?,?,?,?,?,?)", (uid, "Slow Social Times", "week", 2, json.dumps(study.START_PREFS),
+       " VALUES (?,?,?,?,?,?,?)", (uid, "Slow Social Times", "week", 1, json.dumps(study.START_PREFS),
                                     now_iso(), now_iso()))
     return q1("SELECT * FROM users WHERE id=?", (uid,))
 
@@ -245,7 +245,7 @@ class MagazineIn(BaseModel):
 def create_magazine(body: MagazineIn, u=Depends(current_user)):
     mid = ex("INSERT INTO magazines(user_id, title, interval, page_limit, orientation, prefs, created_at, updated_at)"
              " VALUES (?,?,?,?,?,?,?,?)",
-             (u["id"], body.title or "New magazine", body.interval or "week", body.page_limit or 2,
+             (u["id"], body.title or "New magazine", body.interval or "week", body.page_limit or 1,
               body.orientation or "portrait",
               json.dumps(merged_prefs(body.prefs or study.START_PREFS)), now_iso(), now_iso()))
     return magazine_public(q1("SELECT * FROM magazines WHERE id=?", (mid,)), full=True)
@@ -325,10 +325,14 @@ def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depe
     hits = []
     for r in pool:
         name = (r["full_name"] or "").casefold()
-        if not term or r["username"].startswith(term) or any(w.startswith(term) for w in name.split()):
+        # best match first: the handle or the name starts with what was typed, then a later word of the
+        # name does, then it appears anywhere ("k": Kim Kardashian before Smitten Kitchen before ...k...)
+        if not term or r["username"].startswith(term) or name.startswith(term):
             hits.append((0, r["study"], -r["followers"], r))
-        elif term in r["username"] or term in name:
+        elif any(w.startswith(term) for w in name.split()) or any(w.startswith(term) for w in re.split(r"[._]", r["username"])):
             hits.append((1, r["study"], -r["followers"], r))
+        elif term in r["username"] or term in name:
+            hits.append((2, r["study"], -r["followers"], r))
     hits = [r for *_, r in sorted(hits, key=lambda h: (h[0], h[1], h[2], h[3]["username"]))]
     if term:
         hits = hits[:8]

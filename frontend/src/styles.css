@@ -156,7 +156,6 @@ details.card[open] { padding-bottom: 2rem; }
 .login { max-width: 30rem; margin: 3rem auto; display: grid; gap: 1rem; padding: 2.5rem; border: 1px solid var(--ink); background: var(--sheet); }
 .login h1 { font-size: 2.25rem; margin-bottom: 0.25rem; }
 .login > label { font: 500 0.9375rem var(--sans); margin-top: 0.5rem; }
-.login input { font: 1.125rem var(--mono); }
 .login .btn { margin-top: 0.25rem; }
 .login .error { margin: 0; }
 .login > p.small { padding-top: 1rem; border-top: 1px solid var(--rule); font-size: 0.8125rem; }
@@ -235,7 +234,6 @@ dd { margin: 0; }
 .a4-page { overflow: hidden; outline: 1px solid var(--ink); background: #fff; box-shadow: 0 18px 36px -22px rgb(18 24 32 / 0.5); }
 .a4 iframe { display: block; pointer-events: none; }
 .a4-lens { position: absolute; overflow: hidden; border-radius: 50%; border: 1px solid var(--ink); background: #fff; box-shadow: 0 10px 30px rgb(18 24 32 / 0.35); pointer-events: none; z-index: 10; }
-.a4-card { height: 2.5rem; border: 1px solid var(--ink); background: var(--soft); margin-bottom: 0.5rem; }
 
 .only-small { display: none; }
 @media (max-width: 960px) {

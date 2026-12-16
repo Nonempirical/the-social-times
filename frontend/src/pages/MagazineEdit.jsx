@@ -369,7 +369,7 @@ export default function MagazineEdit() {
               <div className="field">
                 <label htmlFor="m-pages">{t('Length')}</label>
                 <Select id="m-pages" value={form.page_limit} onChange={(v) => setForm({ ...form, page_limit: v })}
-                  options={[1, 2, 3, 4, 5, 6].map((n) => [n, t(n === 1 ? '1 page (up to {p} posts)' : '{n} pages (up to {p} posts)', { n, p: n * 6 - 1 })])} />
+                  options={[1, 2, 3, 4, 5, 6].map((n) => [n, t(n === 1 ? '1 page' : '{n} pages', { n })])} />
               </div>
               <div className="field">
                 <label htmlFor="m-orient">{t('Page format')}</label>

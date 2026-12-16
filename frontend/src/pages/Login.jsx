@@ -33,7 +33,6 @@ export default function Login() {
         autoComplete="off" required />
       {err && <p className="error" role="alert">{err}</p>}
       <button className="btn primary wide" disabled={busy}>{busy ? t('Signing in…') : t('Sign in')}</button>
-      <p className="muted small">{t('This is a research prototype. No password is needed and no real names are required.')}</p>
     </form>
   )
 }

@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS magazines (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     interval TEXT DEFAULT 'week',
-    page_limit INTEGER DEFAULT 2,
+    page_limit INTEGER DEFAULT 1,
     orientation TEXT DEFAULT 'portrait',
     prefs TEXT DEFAULT '{}',
     created_at TEXT,
