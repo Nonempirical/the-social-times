@@ -74,6 +74,15 @@ CREATE TABLE IF NOT EXISTS post_labels (
     source TEXT,
     labelled_at TEXT
 );
+CREATE TABLE IF NOT EXISTS post_vectors (
+    shortcode TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    vec BLOB NOT NULL  -- float16 unit vector from Gemini (embed.py)
+);
+CREATE TABLE IF NOT EXISTS theme_vectors (
+    key TEXT PRIMARY KEY,  -- hash of model and a description's theme
+    vec BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS prompt_intents (
     prompt_hash TEXT PRIMARY KEY,
     intent TEXT NOT NULL,  -- JSON: what a free-text description asks for (llm.prompt_intent)

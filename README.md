@@ -258,7 +258,11 @@ typing filters the list.
 
 One AI call turns the description into preferences: topics to boost or drop, ads and kinds of post to
 leave out, and themes with the words that point to them in English, Swedish and German. Every post is then
-scored at once from its cached labels and those words, so the preview updates instantly. The best
+scored at once from its cached labels, those words and, with `GEMINI_API_KEY`, the closeness of the post
+to each theme (Gemini `gemini-embedding-001` vectors, 768 numbers stored as float16, 1.5 KB a post), so the
+preview updates instantly. Posts are embedded when they are labelled; a background job catches up on the
+rest at 80 a minute, inside the free tier's 100 a minute. If Gemini is missing, errors or rate-limits,
+words and labels carry on alone. The best
 `RERANK_TOP` (20) posts are read by the AI in the background, with the picture when there is hardly any
 caption, and the preview refines itself. Without an AI key, keywords read the description.
 

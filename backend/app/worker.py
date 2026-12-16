@@ -15,7 +15,7 @@ import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
-from . import chat, config, issues, llm, scraper
+from . import chat, config, embed, issues, llm, scraper
 from .db import backup, ex, jload, parse_dt, q, q1, tx
 
 log = logging.getLogger("worker")
@@ -245,6 +245,8 @@ class Worker:
                 for u in {r["username"] for r in q("SELECT DISTINCT username FROM subscriptions")} | set(config.STUDY_CREATORS):
                     self.enqueue(u)
                 self._backfill_avatar()
+                if not self.queue and not self.current:
+                    embed.backfill()  # posts with no vector yet (e.g. after GEMINI_API_KEY was added)
                 if config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
                     llm.label_posts([r["shortcode"] for r in q(
                         "SELECT p.shortcode FROM posts p JOIN post_labels l USING(shortcode) JOIN subscriptions s USING(username)"
@@ -299,7 +301,7 @@ def cleanup_old_posts():
             (config.MEDIA_DIR / p["image_file"]).unlink(missing_ok=True)
     with tx() as c:
         for p in old:
-            for table in ("posts", "post_labels", "relevance"):
+            for table in ("posts", "post_labels", "relevance", "post_vectors"):
                 c.execute(f"DELETE FROM {table} WHERE shortcode=?", (p["shortcode"],))
     if old:
         log.info("deleted %d old posts", len(old))

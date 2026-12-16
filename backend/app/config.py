@@ -74,6 +74,10 @@ FOLLOWING_LOOKUP = SCRAPER_MODE == "demo" or bool(APIFY_TOKEN and APIFY_FOLLOWIN
 # --- LLM ------------------------------------------------------------------
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+# Version A: post and description vectors from Google's Gemini API (free tier); without a key, word lists only
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001").strip()
+EMBED_DIM = int(_float("EMBED_DIM", 768))  # stored as float16: 1.5 KB a post
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()

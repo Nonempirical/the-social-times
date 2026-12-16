@@ -255,6 +255,9 @@ def label_posts(shortcodes: list[str]):
                 " labelled_at) VALUES (?,?,?,?,?,?,?)",
                 (sc, lab["kind"], int(lab["sponsored"]), json.dumps(lab["topics"]), lab.get("description", ""), src, now_iso()),
             )
+            c.execute("DELETE FROM post_vectors WHERE shortcode=?", (sc,))  # made again from the new description
+    from . import embed
+    embed.embed_shortcodes(list(results))
 
 
 # --------------------------------------------------------------------------
@@ -409,18 +412,46 @@ def _hits(words: list[str], text: str) -> list[str]:
     return [w for w in words if re.search(r"(?<!\w)" + re.escape(w.rstrip("s")), text)]
 
 
+def _closeness(vecs: dict, theme_vecs, posts: list[dict]) -> dict[str, tuple[float, int]]:
+    """{shortcode: (0..1, index of the closest theme)} from the cosine similarity of post and themes.
+    Gemini's similarities sit in a narrow band (unrelated about 0.50-0.58, on topic about 0.61-0.72) and
+    each theme has its own baseline, so they are read against the pool's median post for that theme:
+    0.02 above it counts 0, 0.08 above it counts 1."""
+    if theme_vecs is None or not vecs:
+        return {}
+    scs = [p["shortcode"] for p in posts if p["shortcode"] in vecs]
+    if len(scs) < 10:
+        return {}
+    import numpy as np
+    sims = np.stack([vecs[sc] for sc in scs]) @ theme_vecs.T  # posts x themes
+    adj = np.clip((sims - np.median(sims, axis=0) - 0.02) / 0.06, 0, 1)
+    best, idx = adj.max(axis=1), adj.argmax(axis=1)
+    return {sc: (float(b), int(i)) for sc, b, i in zip(scs, best, idx)}
+
+
 def _fast_scores(prompt: str, posts: list[dict]) -> dict[str, dict]:
+    from . import embed
     intent, src = prompt_intent(prompt)
     boost, drop = set(intent["boost_topics"]), set(intent["drop_topics"])
     want = intent.get("keywords") or intent["themes"]
     avoid = intent.get("avoid_keywords") or intent["avoid_themes"]
+    vecs = embed.for_posts(posts)
+    close_want = _closeness(vecs, embed.themes(intent["themes"]) if vecs else None, posts)
+    close_avoid = _closeness(vecs, embed.themes(intent["avoid_themes"]) if vecs else None, posts)
     out = {}
     for p in posts:
         text = ((p.get("caption") or "") + " " + (p.get("description") or "")).lower()
         topics = set(p.get("topics") or [])
         hp, hn = _hits(want, text), _hits(avoid, text)
-        pos = max(0.8 if topics & boost else 0.0, min(1.0, 0.45 * len(hp)))
-        neg = max(0.9 if topics & drop else 0.0, min(1.0, 0.6 * len(hn)))
+        cw, wi = close_want.get(p["shortcode"], (0.0, -1))
+        ca, ai = close_avoid.get(p["shortcode"], (0.0, -1))
+        if cw > 0 and not hp:
+            hp = [intent["themes"][wi]]
+        if ca > 0 and not hn:
+            hn = [intent["avoid_themes"][ai]]
+        # words and labels are precise; the vectors also find posts about a theme in other words
+        pos = max(0.8 if topics & boost else 0.0, min(1.0, 0.45 * len(_hits(want, text))), 0.9 * cw)
+        neg = max(0.9 if topics & drop else 0.0, min(1.0, 0.6 * len(_hits(avoid, text))), 0.9 * ca)
         score = max(0.0, min(1.0, 0.5 + 0.5 * pos - 0.5 * neg))
         excluded = None
         if intent["exclude_sponsored"] and p.get("sponsored"):
@@ -433,7 +464,8 @@ def _fast_scores(prompt: str, posts: list[dict]) -> dict[str, dict]:
             reason = "mentions " + ", ".join(hp[:3] or sorted(topics & boost))
         else:
             reason = "nothing in your description applies"
-        out[p["shortcode"]] = {"score": score, "reason": reason, "source": f"fast-{src}", "excluded": excluded}
+        out[p["shortcode"]] = {"score": score, "reason": reason, "excluded": excluded,
+                               "source": f"fast-{src}" + ("+vec" if p["shortcode"] in close_want or p["shortcode"] in close_avoid else "")}
     return out
 
 
