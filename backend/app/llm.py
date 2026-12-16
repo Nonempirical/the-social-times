@@ -87,7 +87,7 @@ def _call(content: list, schema: dict, max_tokens: int = 8000) -> dict | None:
 NEG_MARKERS = (r"(?:no|not|don't|dont|do not|without|except|never|less|hate|inga|ingen|inget|inte|utan|aldrig|"
                r"kein|keine|keinen|keiner|nicht|ohne|nie|niemals|außer|hasse)")
 STOP = set("i me my we our the a an and or of to in on for with about want like love see more most "
-           "important photos photo posts post things stuff info infos news is are be it that this from "
+           "important photos photo posts post things stuff info infos is are be it that this from "
            "but please only all any some "
            # Swedish and German filler words
            "jag vill ha och det som med för från till den att är mina min mitt mest viktigaste bilder bild foton inlägg se "
@@ -108,6 +108,8 @@ def heuristic_label(post: dict) -> dict:
 
 def _terms(prompt: str) -> tuple[set, set]:
     p = re.sub(r"['’]", "", prompt.lower())  # don't -> dont
+    # "family news" means updates from people, not the News topic
+    p = re.sub(r"\b(famil\w*|friends?|personal|life|my peoples?|familje\w*|vänners?|familien\w*|freunde\w*)\s+(?:news|nyheter|nachrichten)\b", r"\1 updates", p)
     # phrases that mean "not" -> "no"
     p = re.sub(r"\b(?:leave out|leave off|skip|avoid|exclude|hide|get rid of|rather not|no more|stop showing|"
                r"slipp(?:a)?|hoppa över|undvik|ta bort|lass(?:t)? weg|überspring\w*|vermeide\w*|ohne)\b", " no ", p)
@@ -121,7 +123,7 @@ def _terms(prompt: str) -> tuple[set, set]:
                 continue
             if w in STOP or len(w) < 3:
                 continue
-            (neg if is_neg else pos).add(w.rstrip("s"))
+            (neg if is_neg else pos).add(w if w == "news" else w.rstrip("s"))  # "news" is not a plural
     return pos, neg
 
 
@@ -369,8 +371,8 @@ _KIND_WORDS = {"shared": r"^(?:meme|repost|screenshot|regram)", "video": r"^(?:v
 def heuristic_intent(prompt: str) -> dict:
     pos, neg = _terms(prompt)
     out = {k: (list(v) if isinstance(v, list) else v) for k, v in EMPTY_INTENT.items()}
-    out["boost_topics"] = topics_in(" ".join(sorted(pos)))
-    out["drop_topics"] = [k for k in topics_in(" ".join(sorted(neg))) if k not in out["boost_topics"]]
+    out["drop_topics"] = topics_in(" ".join(sorted(neg)))  # what they said no to wins over a mention elsewhere
+    out["boost_topics"] = [k for k in topics_in(" ".join(sorted(pos))) if k not in out["drop_topics"]]
     out["exclude_sponsored"] = any(_AD_WORDS.match(w) for w in neg)
     out["exclude_kinds"] = [k for k, r in _KIND_WORDS.items() if any(re.match(r, w) for w in neg)]
     used = lambda w: _AD_WORDS.match(w) or any(re.match(r, w) for r in _KIND_WORDS.values())

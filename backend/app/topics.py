@@ -28,7 +28,7 @@ TOPICS = {
                 r"gör det själv|snickra|renover|sy(?:r|ning)?\b|recept|måla|konst\b|musik|låt\b|konsert|bok\b|böcker|trädgård|stick(?:a|ning)\b|foto|"
                 r"heimwerk|selbstgemacht|renovier|nähen|rezept|gebacken|kochen|malen|kunst|lied\b|konzert|buch|bücher|garten|basteln|stricken"),
     "sports": ("sports or exercise",
-               r"football|soccer|basketball|tennis|hockey|marathon|running\b|workout|gym\b|olympi|championship|world cup|"
+               r"sports?\b|football|soccer|basketball|tennis|hockey|marathon|running\b|workout|gym\b|olympi|championship|world cup|"
                r"fotboll|träning|löpning|mästerskap|fußball|training|laufen\b|meisterschaft|turnier"),
     "tips": ("practical advice, a how-to, an explanation or a recommendation",
              r"tips?\b|how to|tutorial|guide\b|learn\b|here's why|did you know|steps\b|"
