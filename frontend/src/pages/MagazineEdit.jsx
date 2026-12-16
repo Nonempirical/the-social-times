@@ -180,20 +180,18 @@ export default function MagazineEdit() {
       setErr(e.message)
     }
   }
-  // creators sit in five levels (5 always … 1 rarely); the order within a level breaks ties
+  // creators sit in five levels (5 always … 1 rarely); within a level they are equal
   const lanesOf = (subs) => Object.fromEntries(LEVELS.map((r) => [r, subs.filter((s) => levelOf(s.rank) === r)]))
   // level changes wait for Save, like every other preference
   const saveLanes = (lanes) => setLevels(LEVELS.flatMap((r) => lanes[r].map((s) => ({ id: s.id, rank: r }))))
-  // ↑ / ↓: within the level, and past its first or last place into the next level
+  // ↑ / ↓: one level up or down (the order inside a level doesn't count)
   const move = (sub, up) => {
     const lanes = lanesOf(subs)
     const lv = levelOf(sub.rank)
     const lane = lanes[lv]
     const k = LEVELS.indexOf(lv)
     const i = lane.findIndex((s) => s.id === sub.id)
-    if (up && i > 0) [lane[i - 1], lane[i]] = [lane[i], lane[i - 1]]
-    else if (!up && i < lane.length - 1) [lane[i + 1], lane[i]] = [lane[i], lane[i + 1]]
-    else if (up && k > 0) { lane.splice(i, 1); lanes[LEVELS[k - 1]].push(sub) }
+    if (up && k > 0) { lane.splice(i, 1); lanes[LEVELS[k - 1]].push(sub) }
     else if (!up && k < LEVELS.length - 1) { lane.splice(i, 1); lanes[LEVELS[k + 1]].unshift(sub) }
     else return
     saveLanes(lanes)
@@ -288,8 +286,7 @@ export default function MagazineEdit() {
       }}
       onDrop={drop}>
       <div className="sub-row">
-        {showLevels && <span className="drag-handle" aria-hidden title={t('Drag to another level, or up and down')}>⠿</span>}
-        {showLevels && <span className="place" aria-label={t('Priority {n}', { n: i + 1 })}>{i + 1}</span>}
+        {showLevels && <span className="drag-handle" aria-hidden title={t('Drag to another level')}>⠿</span>}
         <div className="sub-who">
           <Avatar src={s.avatar_url} />
           <div>
@@ -302,10 +299,10 @@ export default function MagazineEdit() {
           onChange={(v) => updateSub(s, { max_posts: v })}
           options={MAX_POSTS.map((n) => [n, n ? t(n === 1 ? 'Max: 1 post' : 'Max: {n} posts', { n }) : t('Max: any')])} />}
         {showLevels && <span className="move">
-          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[0] && first} onClick={() => move(s, true)}
-            aria-label={t('Move @{u} up', { u: s.username })} title={t('Move up')}>↑</button>
-          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[LEVELS.length - 1] && last} onClick={() => move(s, false)}
-            aria-label={t('Move @{u} down', { u: s.username })} title={t('Move down')}>↓</button>
+          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[0]} onClick={() => move(s, true)}
+            aria-label={t('Move @{u} up', { u: s.username })} title={t('One level up')}>↑</button>
+          <button className="btn icon" disabled={levelOf(s.rank) === LEVELS[LEVELS.length - 1]} onClick={() => move(s, false)}
+            aria-label={t('Move @{u} down', { u: s.username })} title={t('One level down')}>↓</button>
         </span>}
         <button className="btn icon tip" aria-label={t('Load new posts from @{u}', { u: s.username })} data-tip={t('Reload')}
           onClick={() => refreshSub(s)}>
@@ -428,7 +425,6 @@ export default function MagazineEdit() {
             )}
             {subs.length > 0 && showLevels && (
               <>
-                <p className="hint">{t('How often should each person appear? Drag a card to a level, or use ↑ ↓. Within a level, higher cards win ties.')}</p>
                 {(() => {
                   const lanes = lanesOf(subs)
                   let n = 0
@@ -442,7 +438,7 @@ export default function MagazineEdit() {
                         <span className="small muted"> · {lanes[r].length}</span>
                       </h3>
                       {lanes[r].length > 0
-                        ? <ol className="subs priority">{lanes[r].map((s, i) => creator(s, n++, i === 0, i === lanes[r].length - 1))}</ol>
+                        ? <ul className="subs priority">{lanes[r].map((s) => creator(s, n++))}</ul>
                         : <p className="hint lane-empty">{t('Drag a creator here')}</p>}
                     </section>
                   ))

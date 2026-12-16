@@ -3,7 +3,7 @@
 Every post gets five components in 0..1, combined as a weighted mean using the
 participant's weights (their personal "model", stored as JSON in magazines.prefs):
 
-  creator_rank  the creator's level 1-5 (rarely … always), nudged by its place within the level
+  creator_rank  the creator's level 1-5 (rarely … always); creators in a level are equal
   engagement    percentile of (likes + 3*comments) within that creator's own posts,
                 so small family accounts are not drowned out by celebrities
   recency       exp decay with the post's age (RECENCY_DAYS)
@@ -51,23 +51,10 @@ def merged_prefs(raw: str | dict | None) -> dict:
     return out
 
 
-LEVEL_SPREAD = 0.08  # how much the place within a level counts (each level is 0.2 wide)
-
-
 def creator_priority(subs: list[dict]) -> dict[str, float]:
-    """The creator's level (5 always … 1 rarely) as 0..1, nudged by its place within that level.
-
-    Level 1 is centred on 0.1, level 2 on 0.3 … level 5 on 0.9. The first creator in a level gets
-    +0.08, the last -0.08, so the order within a level breaks ties but never beats a higher level."""
-    out = {}
-    for level in range(1, 6):
-        lane = sorted((s for s in subs if int(s.get("rank") or 3) == level),
-                      key=lambda s: (s.get("position") is None, s.get("position") or 0, s["id"]))
-        n = len(lane)
-        for i, s in enumerate(lane):
-            nudge = 0.0 if n == 1 else LEVEL_SPREAD * (1 - 2 * i / (n - 1))
-            out[s["username"]] = round(0.1 + 0.2 * (level - 1) + nudge, 4)
-    return out
+    """The creator's level (5 always … 1 rarely) as 0..1: level 1 is 0.1, level 2 0.3 … level 5 0.9.
+    Creators in the same level are equal; their order on screen doesn't count."""
+    return {s["username"]: round(0.1 + 0.2 * (int(s.get("rank") or 3) - 1), 4) for s in subs}
 
 
 def slots_for(page_limit: int) -> int:
