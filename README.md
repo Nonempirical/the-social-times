@@ -162,7 +162,7 @@ change under "What matters most… (advanced)":
 
 | component | meaning |
 |---|---|
-| creator level | the level the participant drags each creator into: 5 always, 4 often, 3 normal, 2 sometimes, 1 rarely (0.9, 0.7, 0.5, 0.3, 0.1); the place within a level adds or subtracts up to 0.08, so it breaks ties but never beats a higher level |
+| creator level | the level the participant drags each creator into: 5 always, 4 often, 3 normal, 2 sometimes, 1 rarely (0.9, 0.7, 0.5, 0.3, 0.1); creators in the same level are equal |
 | relevance | Claude's score against the participant's own words |
 | importance | max of the ticked importance filters (high engagement, or a topic such as life events, news or sports) |
 | engagement | percentile of likes + 3×comments *within that creator's own posts*, so a grandchild with 30 likes competes fairly with a celebrity |
