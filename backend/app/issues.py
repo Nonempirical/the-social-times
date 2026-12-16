@@ -47,7 +47,7 @@ def generate_issue(mag_id: int, trigger: str = "manual") -> dict:
     mag = q1("SELECT * FROM magazines WHERE id=?", (mag_id,))
     user = q1("SELECT * FROM users WHERE id=?", (mag["user_id"],))
     result = rank_magazine(mag)
-    selected = result["selected"]
+    selected = pdf.fit(result["selected"], mag, user)  # long posts take two cards: what is actually printed
     # reserve the number first, so two issues printed at the same moment can't share it
     with tx() as c:
         number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM issues WHERE magazine_id=?", (mag_id,)).fetchone()[0]

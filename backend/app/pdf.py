@@ -3,7 +3,8 @@
 Layout is slot based so the PDF can never overflow its page limit:
   page 1  masthead + 1 hero + 4 cards
   page 2+ 6 cards (2 x 3, or 3 x 2 in landscape)
-Posts fill the slots in score order.
+Posts fill the slots in score order. A post whose caption is too long for one card takes two cards, one
+above the other (pack()), so its text is kept; that page then holds one post fewer.
 Portrait and square pictures sit beside the text instead of above it, so they aren't cut down to a
 thin strip; crops keep the upper part of a picture, where faces usually are. Captions are trimmed in the browser
 (word by word, with an ellipsis) until they fit their box.
@@ -37,6 +38,8 @@ FONTS = {
 PAGE_PX = {"portrait": (794, 1123), "landscape": (1123, 794)}  # A4 at 96 dpi
 TALL = 1.15  # width/height below this: picture beside the text
 TALL_SHORT_CARD = 1.4  # the same in the shorter cards on page 1, where a 4:3 strip would lose its top
+# characters of running text one card holds at 10 pt (measured in Chromium with Garamond): page 1 / later pages
+CARD_CHARS = {"img": (210, 310), "noimg": (460, 660)}
 
 CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -74,6 +77,8 @@ body { font-family: var(--font); font-size: var(--fs); line-height: 1.32; -webki
 .meta { font-size: .78em; color: #444; margin-bottom: 1mm; }
 .cap { flex: 1; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
 .card.noimg .cap { font-size: 1.12em; font-style: italic; }
+.card.span .imgbox { max-height: 38%; }
+.card.span.noimg .cap { font-size: 1.04em; }
 .empty { border: .8pt dashed #999; display: flex; align-items: center; justify-content: center; color: #777; font-style: italic; text-align: center; padding: 6mm; }
 /* landscape: hero on the left of page 1, three columns after */
 .landscape .page { width: 297mm; height: 210mm; }
@@ -216,12 +221,75 @@ def _ava(p: dict) -> str:
     return f'<img class="ava" src="{f.as_uri()}">' if f.exists() else ""
 
 
-def _card(p: dict | None, lang: str, tall_below: float = TALL) -> str:
+def _text_len(p: dict) -> int:
+    """Roughly how much room a caption takes when printed (its cleaned-up version, see FIT_JS)."""
+    original = (p.get("caption") or "").strip()
+    text = (clean_caption(original) or p.get("description") or "") if original else (p.get("description") or "")
+    return len(text) + 40 * text.count("\n")
+
+
+def _too_long(p: dict, first_page: bool, fs: float) -> bool:
+    chars = CARD_CHARS["img" if _img(p) else "noimg"][0 if first_page else 1] * (10.0 / fs) ** 2
+    return _text_len(p) > chars
+
+
+def _grid(landscape: bool, first_page: bool) -> tuple[int, int]:
+    """Columns and rows of a page's card grid."""
+    return (2, 2) if first_page else ((3, 2) if landscape else (2, 3))
+
+
+def pack(posts: list[dict], page_limit: int, landscape: bool, fs: float) -> list[list[tuple[dict, int, int, int]]]:
+    """Places the posts after the hero on the pages: per page a list of (post, column, row, rows taken).
+    In score order; a long post takes two cards in one column; a post that doesn't fit where the page has
+    room waits for the next page, and later, shorter posts fill the gap. What doesn't fit is left out."""
+    queue, pages = list(posts), []
+    for i in range(max(1, int(page_limit))):
+        cols, rows = _grid(landscape, i == 0)
+        free = [[True] * cols for _ in range(rows)]
+        placed, waiting = [], []
+        for p in queue:
+            span = 2 if _too_long(p, i == 0, fs) else 1
+            spot = next(((c, r) for r in range(rows - span + 1) for c in range(cols)
+                         if all(free[r + k][c] for k in range(span))), None)
+            if spot is None:
+                waiting.append(p)
+                continue
+            c, r = spot
+            for k in range(span):
+                free[r + k][c] = False
+            placed.append((p, c, r, span))
+        pages.append(placed)
+        queue = waiting
+    return pages
+
+
+def fit(posts: list[dict], mag: dict, user: dict) -> list[dict]:
+    """The posts that are printed (the hero and every packed post), in their order."""
+    if not posts:
+        return []
+    fs = _fs(user)
+    placed = {id(p) for page in pack(posts[1:], mag["page_limit"], mag.get("orientation") == "landscape", fs) for p, *_ in page}
+    return [posts[0]] + [p for p in posts[1:] if id(p) in placed]
+
+
+def _pos(c: int, r: int, span: int) -> str:
+    return f' style="grid-column:{c + 1};grid-row:{r + 1} / span {span}"'
+
+
+def _fs(user: dict) -> float:
+    return 10.0 * max(70, min(int(user.get("text_size") or 100), 180)) / 100
+
+
+def _card(p: dict | None, lang: str, tall_below: float = TALL, pos: str = "", span: int = 1) -> str:
     if p is None:
-        return '<div class="card"></div>'
+        return f'<div class="card"{pos}></div>'
     img = _img(p)
     imgtag = f'<div class="imgbox"><img src="{img[0]}"></div>' if img else ""
-    return (f'<div class="card{"" if img else " noimg"}{_tall(img, tall_below)}>{imgtag}<div class="body">'
+    tall = _tall(img, 0 if span > 1 else tall_below)  # a double card puts its picture on top
+    if pos:  # one style attribute: the picture's shape and the grid position
+        g = pos[len(' style="'):-1]
+        tall = tall[:-1] + ";" + g + '"' if 'style="' in tall else tall[:-1] + '" style="' + g + '"'
+    return (f'<div class="card{"" if img else " noimg"}{" span" if span > 1 else ""}{tall}>{imgtag}<div class="body">'
             f'<div class="who">{_ava(p)}{html.escape(p["full_name"])}{_tags(p, lang)}</div>'
             f'<div class="meta">@{html.escape(p["username"])} · {_date(p["taken_at"], lang)}</div>'
             f'{_caption(p)}</div></div>')
@@ -229,7 +297,7 @@ def _card(p: dict | None, lang: str, tall_below: float = TALL) -> str:
 
 def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_start: str, window_end: str) -> str:
     font = FONTS.get(user.get("font") or "Garamond", FONTS["Garamond"])
-    fs = 10.0 * max(70, min(int(user.get("text_size") or 100), 180)) / 100
+    fs = _fs(user)
     title = html.escape(mag["title"])
     who = html.escape(user.get("name") or user["code"])
     lang = user.get("lang") if user.get("lang") in LABELS else "en"
@@ -251,22 +319,26 @@ def build_html(mag: dict, user: dict, issue_no: int, posts: list[dict], window_s
                        f'{_caption(hero)}</div></div>')
     else:
         hero_html = f'<div class="hero noimg"><div class="empty">{L["empty"]}</div></div>'
-    first = rest[:FIRST_PAGE_SLOTS - 1]
-    first += [None] * (FIRST_PAGE_SLOTS - 1 - len(first))
-    cards = f'<div class="grid r2">{"".join(_card(p, lang, TALL_SHORT_CARD) for p in first)}</div>'
+    layout = pack(rest, n_pages, landscape, fs)
+
+    def cards_html(i: int) -> str:
+        cols, rows = _grid(landscape, i == 0)
+        used = {(c, r + k) for _, c, r, s in layout[i] for k in range(s)}
+        out = [_card(p, lang, TALL_SHORT_CARD if i == 0 else TALL, _pos(c, r, s), s) for p, c, r, s in layout[i]]
+        out += [_card(None, lang, pos=_pos(c, r, 1)) for r in range(rows) for c in range(cols) if (c, r) not in used]
+        return "".join(out)
+
+    cards = f'<div class="grid r2">{cards_html(0)}</div>'
     pages.append(
         f'<section class="page"><header class="mast"><div class="kicker"><span>{L["issue"]} {issue_no}</span>'
         f'<span>{ws} – {we}</span><span>{L["for"]} {who}</span></div><h1>{title}</h1>'
         f'<div class="sub">The Social Times · {L["sub"]}</div></header>'
         + (f'<div class="spread">{hero_html}{cards}</div>' if landscape else hero_html + cards)
         + f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>1 / {n_pages}</span></div></section>')
-    rest = rest[FIRST_PAGE_SLOTS - 1:]
     for i in range(1, n_pages):
-        chunk = rest[(i - 1) * OTHER_PAGE_SLOTS:i * OTHER_PAGE_SLOTS]
-        chunk += [None] * (OTHER_PAGE_SLOTS - len(chunk))
         pages.append(
             f'<section class="page"><div class="runhead"><span>{title}</span><span>{ws} – {we}</span></div>'
-            f'<div class="grid {"c3" if landscape else "r3"}">{"".join(_card(p, lang) for p in chunk)}</div>'
+            f'<div class="grid {"c3" if landscape else "r3"}">{cards_html(i)}</div>'
             f'<div class="foot"><span>{title} · {L["no"]} {issue_no}</span><span>{i + 1} / {n_pages}</span></div></section>')
     return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>{title}</title>'
             f'<style>@page {{ size: A4 {"landscape" if landscape else "portrait"}; margin: 0; }}'

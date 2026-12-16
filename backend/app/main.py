@@ -524,7 +524,7 @@ def _draft(mag_id: int, body: PageIn, u: dict):
     m = m | d
     r = rank_magazine(m)
     n = q1("SELECT COALESCE(MAX(number),0)+1 AS n FROM issues WHERE magazine_id=?", (mag_id,))["n"]
-    return (m, user, n, r["selected"], r["window_start"], r.get("window_end") or now_iso()), r, prompt_pending
+    return (m, user, n, pdf.fit(r["selected"], m, user), r["window_start"], r.get("window_end") or now_iso()), r, prompt_pending
 
 
 def _check_printable(m: dict):
