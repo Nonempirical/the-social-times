@@ -16,6 +16,12 @@ export default function Magazines() {
     nav(`/magazines/${m.id}`)
   }
 
+  const remove = async (m) => {
+    if (!window.confirm(t('Delete “{title}” and all its issues?', { title: m.title }))) return
+    await api(`/magazines/${m.id}`, { method: 'DELETE' })
+    setMags((ms) => ms.filter((x) => x.id !== m.id))
+  }
+
   return (
     <div className="page">
       <Back to="/" />
@@ -25,7 +31,8 @@ export default function Magazines() {
       </div>
       <div className="mag-grid">
         {mags?.map((m) => (
-          <Link key={m.id} to={`/magazines/${m.id}`} className="card mag-card">
+          <div key={m.id} className="mag-wrap">
+          <Link to={`/magazines/${m.id}`} className="card mag-card">
             <h2>{m.title}</h2>
             <dl>
               <dt>{t('Issued')}</dt><dd>{t(INTERVALS[m.interval])}</dd>
@@ -33,6 +40,13 @@ export default function Magazines() {
             </dl>
             <span className="strong">{t('Edit →')}</span>
           </Link>
+          <button className="mag-delete" onClick={() => remove(m)}
+            aria-label={t('Delete “{title}” and all its issues?', { title: m.title }).replace(/\?$/, '')} title={t('Delete this magazine')}>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
+            </svg>
+          </button>
+          </div>
         ))}
       </div>
     </div>

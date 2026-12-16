@@ -133,6 +133,9 @@ details.card[open] { padding-bottom: 1.5rem; }
 .mag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem; }
 .mag-card { display: grid; gap: 1rem; text-decoration: none; }
 .mag-card:hover { background: var(--soft); }
+.mag-wrap { position: relative; display: grid; }
+.mag-delete { position: absolute; top: 0.75rem; right: 0.75rem; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.mag-delete:hover, .mag-delete:focus-visible { color: var(--ink); background: var(--soft); }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0; font-size: 0.875rem; }
 dt { color: var(--muted); }
 dd { margin: 0; }

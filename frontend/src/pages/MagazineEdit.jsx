@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { api, fmtDate } from '../api.js'
 import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
@@ -36,7 +36,6 @@ const STATUS = {
 
 export default function MagazineEdit() {
   const { id } = useParams()
-  const nav = useNavigate()
   // User Study II: each version shows only its own controls (A prompt, B levels, C checkboxes)
   const study = useUser().user?.study
   const full = !study
@@ -213,14 +212,6 @@ export default function MagazineEdit() {
     } finally {
       setPrinting(false)
     }
-  }
-
-  const removeMag = () => {
-    if (!window.confirm(t('Delete “{title}” and all its issues?', { title: mag.title }))) return
-    return attempt(async () => {
-      await api(`/magazines/${id}`, { method: 'DELETE' })
-      nav('/magazines')
-    })
   }
 
   const p = form.prefs
@@ -448,7 +439,6 @@ export default function MagazineEdit() {
           <PagePreview magId={id} settings={form} refreshKey={previewKey} explain />
         </aside>
       </div>
-      <button className="btn danger delete" onClick={removeMag}>{t('Delete this magazine')}</button>
       {reading && <IssueViewer issue={lastIssue} onClose={() => setReading(false)} />}
       <SaveBar dirty={dirty} msg={msg} onUndo={undo} onSave={save} />
     </div>
