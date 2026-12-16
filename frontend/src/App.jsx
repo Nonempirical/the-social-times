@@ -58,7 +58,9 @@ export default function App() {
     <UserCtx.Provider value={{ user, setUser, logout }}>
       <div className="shell">
         <header className="topbar">
-          <Link to="/" className="brand">The Social Times</Link>
+          <Link to="/" className="brand" aria-label="The Social Times">
+            <span aria-hidden>The <span className="brand-hand">S</span>ocial Times</span>
+          </Link>
           {authed && (
             <nav className="mainnav" aria-label={t('Main menu')}>
               <NavLink to="/" end>{t('Home')}</NavLink>
@@ -69,12 +71,16 @@ export default function App() {
           {authed ? (
             <>
               <Link to="/account" className="profile">
-                <span className="avatar" aria-hidden>{(user.name || user.code).slice(0, 3).toUpperCase()}</span>
-                {t('Settings')}
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+                </svg>
+                <span className="profile-label">{t('Settings')}</span>
               </Link>
               <button className="profile logout" onClick={logout}>
-                <span className="avatar" aria-hidden>⏻</span>
-                {t('Log out')}
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+                </svg>
+                <span className="profile-label">{t('Log out')}</span>
               </button>
             </>
           ) : (
