@@ -101,7 +101,7 @@ export default function PagePreview({ magId, settings, refreshKey }) {
       {full && doc && <Viewer title={`${doc.title} – ${t('Preview')}`} doc={doc} startPage={cur} onClose={() => setFull(false)}
         pdf={{ url: `/api/magazines/${magId}/page.pdf`, body: JSON.parse(key) }} />}
       <p className="hint">
-        🔍 {t('Hover over or touch the page to see it at printed size.')}{' '}
+        {t('Hover over or touch the page to see it at printed size.')}{' '}
         <button className="link" onClick={() => setCalibrate(!calibrate)}>{calibrate ? t('Done') : t('Size looks off?')}</button>
       </p>
       {calibrate && (
