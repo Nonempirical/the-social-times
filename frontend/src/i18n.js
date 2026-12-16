@@ -180,6 +180,8 @@ const TEXTS = {
   'Hobbies & DIY': ['Hobbyer & gör det själv', 'Hobbys & DIY'],
   'News': ['Nyheter', 'Nachrichten'],
   'Upcoming events': ['Kommande evenemang', 'Kommende Veranstaltungen'],
+  'Move this panel: arrow keys': ['Flytta panelen: piltangenterna', 'Panel verschieben: Pfeiltasten'],
+  'Drag to move': ['Dra för att flytta', 'Zum Verschieben ziehen'],
   'Cancel': ['Avbryt', 'Abbrechen'],
   'Delete': ['Radera', 'Löschen'],
   'Delete {name}?': ['Radera {name}?', '{name} löschen?'],

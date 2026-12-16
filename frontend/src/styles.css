@@ -163,8 +163,24 @@ details.card[open] { padding-bottom: 2rem; }
 .savebar .muted { color: #333; }
 
 /* study control: deliberately plain system UI, not the product's look */
-.studybar { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 50; display: grid; gap: 6px; width: 104px; padding: 10px;
-  font: 12px/1.3 -apple-system, system-ui, "Segoe UI", Arial, sans-serif; color: #444; background: #eee; border: 1px solid #bbb; border-right: 0; border-radius: 6px 0 0 6px; }
+.studybar { position: fixed; top: 50%; transform: translateY(-50%); z-index: 50; display: grid; gap: 6px; width: 104px; padding: 4px 10px 10px;
+  font: 12px/1.3 -apple-system, system-ui, "Segoe UI", Arial, sans-serif; color: #444; background: #eee; border: 1px solid #bbb;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); transition: top 0.25s cubic-bezier(.2,.8,.2,1), left 0.25s, right 0.25s, box-shadow 0.15s; }
+.studybar.right { right: 0; border-right: 0; border-radius: 8px 0 0 8px; }
+.studybar.left { left: 0; border-left: 0; border-radius: 0 8px 8px 0; }
+/* lifted while dragged, like a macOS window */
+.studybar.dragging { right: auto; border: 1px solid #bbb; border-radius: 8px; transition: none; box-shadow: 0 18px 40px rgb(0 0 0 / 0.28), 0 0 0 0.5px rgb(0 0 0 / 0.15); cursor: grabbing; }
+.studybar.snapping { transition: left 0.25s cubic-bezier(.2,.8,.2,1), top 0.25s cubic-bezier(.2,.8,.2,1), box-shadow 0.25s; }
+.study-grip { display: flex; justify-content: center; align-items: center; height: 16px; margin: 0 -6px; padding: 0 !important; border: 0 !important; background: none !important;
+  color: #999 !important; cursor: grab; touch-action: none; border-radius: 4px !important; }
+.study-grip:hover { color: #555 !important; background: rgb(0 0 0 / 0.05) !important; }
+.studybar.dragging .study-grip { cursor: grabbing; }
+.study-grip:focus-visible { outline: 2px solid #2f6bff; outline-offset: 1px; }
+/* feedforward: where the panel will snap when let go */
+.studybar-ghost { position: fixed; z-index: 49; width: 104px; transform: translateY(-50%); border: 2px dashed rgb(47 107 255 / 0.7); background: rgb(47 107 255 / 0.12);
+  pointer-events: none; transition: top 0.1s; }
+.studybar-ghost.right { right: 0; border-radius: 8px 0 0 8px; }
+.studybar-ghost.left { left: 0; border-radius: 0 8px 8px 0; }
 .study-now { font-weight: 600; text-align: center; }
 .study-steps { display: flex; justify-content: center; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .study-steps li { width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%; background: #ddd; color: #777; font-size: 11px; }
@@ -315,7 +331,8 @@ dd { margin: 0; }
 @media (max-width: 600px) {
   .viewer-bar { flex-wrap: wrap; padding: 0.5rem 1rem; gap: 0.5rem 1rem; }
   .viewer-bar .back { order: -3; }
-  .viewer-title { order: -2; flex: 1 1 calc(100% - 8rem); }
+  .viewer-title { order: -2; flex: 1 1 calc(100% - 11rem); }
+  .viewer-bar .viewer-close { order: -1; }
   .viewer-bar .btn:not(.icon) { flex: 1; }
   .viewer-zoom { flex: 1; }
   .viewer-zoom > .btn:not(.icon) { flex: 1; min-width: 0; }
