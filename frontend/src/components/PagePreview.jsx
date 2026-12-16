@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { getLang, t } from '../i18n.js'
-import { LeftOut, PostSpots } from './Explain.jsx'
 import Viewer, { pageSize } from './Viewer.jsx'
 
 const LENS = 260
@@ -10,9 +9,8 @@ const CARD_IN = 85.6 / 25.4 // width of a bank card, in inches
 // CSS "mm" are not real millimetres on most screens, so people can match a bank card once.
 const guessPpi = () => (/Mac/.test(navigator.platform) && window.devicePixelRatio >= 2 ? 127 : 96)
 
-// Live A4 mock-up of the printed magazine. Hovering shows the page at its real printed size,
-// or with `explain` why each post was chosen.
-export default function PagePreview({ magId, settings, refreshKey, explain }) {
+// A4 mock-up of the printed magazine. Hovering shows the page at its real printed size.
+export default function PagePreview({ magId, settings, refreshKey }) {
   const [doc, setDoc] = useState(null)
   const [rects, setRects] = useState([]) // where the posts are, reported by the page itself
   const [page, setPage] = useState(0)
@@ -71,7 +69,7 @@ export default function PagePreview({ magId, settings, refreshKey, explain }) {
   return (
     <div className="a4">
       <div className="row-between">
-        <span className="strong small">{t('Live preview')}</span>
+        <span className="strong small">{t('Preview')}</span>
         {pages > 1 && (
           <span className="small">
             <button className="link" onClick={() => setPage(cur - 1)} disabled={!cur} aria-label={t('Previous page')}>←</button>
@@ -80,16 +78,15 @@ export default function PagePreview({ magId, settings, refreshKey, explain }) {
           </span>
         )}
       </div>
-      <div className={`a4-wrap${explain ? '' : ' zoom'}`}
+      <div className="a4-wrap zoom"
         onPointerDownCapture={(e) => { pointer.current = e.pointerType }}
-        // a tap shows the explanation or the magnifier instead
+        // a tap shows the magnifier instead
         onClick={(e) => doc && (e.detail === 0 || pointer.current !== 'touch') && setFull(true)}
-        {...(!explain && { onPointerMove: move, onPointerDown: move, onPointerLeave: () => setLens(null) })}>
+        onPointerMove={move} onPointerDown={move} onPointerLeave={() => setLens(null)}>
         <div className="a4-page" ref={box} style={{ height: H * scale }}>
           {doc && frame({ transform: `translateY(${-cur * H * scale}px) scale(${scale})` })}
         </div>
-        {doc && explain && <PostSpots doc={doc} rects={rects} page={cur} scale={scale} pageHeight={H} />}
-        {doc && !explain && (
+        {doc && (
           <div className="a4-lens" style={{
             width: LENS, height: LENS, left: (lens?.x || 0) - LENS / 2, top: (lens?.y || 0) - LENS / 2,
             visibility: lens ? 'visible' : 'hidden',
@@ -101,19 +98,12 @@ export default function PagePreview({ magId, settings, refreshKey, explain }) {
         )}
       </div>
       {doc && <button className="btn" onClick={() => setFull(true)}>{t('Open full screen')}</button>}
-      {full && doc && <Viewer title={`${doc.title} – ${t('Live preview')}`} doc={doc} startPage={cur} onClose={() => setFull(false)}
+      {full && doc && <Viewer title={`${doc.title} – ${t('Preview')}`} doc={doc} startPage={cur} onClose={() => setFull(false)}
         pdf={{ url: `/api/magazines/${magId}/page.pdf`, body: JSON.parse(key) }} />}
-      {explain && doc && (
-        <>
-          <p className="hint">{t('Hover over or tap a post to see why it was chosen.')}</p>
-          {doc.prompt_pending && <p className="hint">{t('Save to apply your new description.')}</p>}
-          <LeftOut doc={doc} />
-        </>
-      )}
-      {!explain && <p className="hint">
+      <p className="hint">
         🔍 {t('Hover over or touch the page to see it at printed size.')}{' '}
         <button className="link" onClick={() => setCalibrate(!calibrate)}>{calibrate ? t('Done') : t('Size looks off?')}</button>
-      </p>}
+      </p>
       {calibrate && (
         <div>
           <p className="hint">{t('Hold a bank card against the screen and move the slider until the box is as wide as the card.')}</p>

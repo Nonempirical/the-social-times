@@ -30,6 +30,9 @@ const TEXTS = {
   'Remove @{u} from this magazine': ['Ta bort @{u} från tidningen', '@{u} aus diesem Magazin entfernen'],
   Reload: ['Ladda om', 'Neu laden'],
   'Type username': ['Skriv användarnamn', 'Benutzernamen eingeben'],
+  Preview: ['Förhandsvisning', 'Vorschau'],
+  'Saving…': ['Sparar…', 'Speichert…'],
+  'All changes saved': ['Alla ändringar sparade', 'Alle Änderungen gespeichert'],
   // login
   'Log in to your account': ['Logga in på ditt konto', 'In deinem Konto anmelden'],
   'Welcome! Please enter the participant code you received from the study team.': ['Välkommen! Ange deltagarkoden du fick av studieteamet.', 'Willkommen! Bitte gib den Teilnahmecode ein, den du vom Studienteam bekommen hast.'],

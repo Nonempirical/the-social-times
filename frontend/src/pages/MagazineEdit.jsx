@@ -5,7 +5,6 @@ import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
 import CreatorInput from '../components/CreatorInput.jsx'
 import PagePreview from '../components/PagePreview.jsx'
-import SaveBar from '../components/SaveBar.jsx'
 import { IssueViewer } from '../components/Viewer.jsx'
 import Select from '../components/Select.jsx'
 import { CONTENT, IMPORTANCE } from '../filters.js'
@@ -52,12 +51,36 @@ export default function MagazineEdit() {
   const [dropAt, setDropAt] = useState(null) // { id, side: 'before' | 'after' }
   const [newGroup, setNewGroup] = useState(null) // text while the "new group" field is open
   const [err, setErr] = useState('')
-  const [msg, setMsg] = useState('')
   const [openSub, setOpenSub] = useState(null)
   const [printing, setPrinting] = useState(false)
   const [lastIssue, setLastIssue] = useState(null)
   const [reading, setReading] = useState(false)
   const [previewKey, setPreviewKey] = useState(0)
+  const [levels, setLevels] = useState(null) // unsaved creator levels: [{ id, rank }] in order, or null
+  const dirtyRef = useRef(false)
+
+  const [saving, setSaving] = useState(false)
+  const [savedTick, setSavedTick] = useState(0)
+  const saveRef = useRef(null)
+
+  // Everything saves by itself, in every version: soon after a change, a little later while typing the
+  // description (the AI reads it once saved). Leaving the page saves what is still pending.
+  useEffect(() => {
+    if (!form || !saved.current || (JSON.stringify(form) === saved.current && levels === null)) return
+    const typing = form.prefs.prompt !== JSON.parse(saved.current).prefs.prompt || form.title !== JSON.parse(saved.current).title
+    const timer = setTimeout(() => saveRef.current?.(), typing ? 1000 : 300)
+    return () => clearTimeout(timer)
+  }, [form, levels, savedTick])
+  useEffect(() => {
+    const onUnload = (e) => {
+      if (dirtyRef.current) e.preventDefault()
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      window.removeEventListener('beforeunload', onUnload)
+      if (dirtyRef.current) saveRef.current?.()
+    }
+  }, [])
 
   const load = useCallback(async (resetForm = false) => {
     const m = await api(`/magazines/${id}`)
@@ -72,6 +95,7 @@ export default function MagazineEdit() {
 
   useEffect(() => {
     saved.current = null
+    setLevels(null)
     load(true).catch((e) => setErr(e.message))
     setPreviewKey((k) => k + 1)
   }, [load, study?.step])
@@ -94,16 +118,25 @@ export default function MagazineEdit() {
 
   if (!form) return <div className="page">{err || t('Loading…')}</div>
 
-  const dirty = JSON.stringify(form) !== saved.current
+  const dirty = JSON.stringify(form) !== saved.current || levels !== null
+  dirtyRef.current = dirty
+  // creators as shown: the unsaved levels on top of the latest data; creators added since go last
+  const subs = levels
+    ? [...levels.map((l) => {
+        const s = mag.subscriptions.find((x) => x.id === l.id)
+        return s && { ...s, rank: l.rank }
+      }).filter(Boolean), ...mag.subscriptions.filter((s) => !levels.some((l) => l.id === s.id))]
+    : mag.subscriptions
   const setPrefs = (patch) => setForm({ ...form, prefs: { ...form.prefs, ...patch } })
-  const flash = (t) => {
-    setMsg(t)
-    setTimeout(() => setMsg(''), 2500)
-  }
 
   const save = async () => {
+    if (saving) return
     setErr('')
+    setSaving(true)
+    const sent = JSON.stringify(form)
+    const sentLevels = levels
     try {
+      if (sentLevels) await api(`/magazines/${id}/order`, { method: 'PUT', body: { items: sentLevels } })
       const m = await api(`/magazines/${id}`, { method: 'PUT', body: form })
       setMag(m)
       // legibility belongs to the participant (all their magazines), the rest to this magazine
@@ -114,14 +147,17 @@ export default function MagazineEdit() {
       }
       const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs, text_size: u.text_size, font: u.font }
       saved.current = JSON.stringify(f)
-      setForm(f)
+      setForm((cur) => (JSON.stringify(cur) === sent ? f : cur)) // keep what was typed meanwhile
+      setLevels((cur) => (cur === sentLevels ? null : cur))
       setPreviewKey((k) => k + 1)
-      flash('Saved.')
     } catch (e) {
       setErr(e.message)
+    } finally {
+      setSaving(false)
+      setSavedTick((n) => n + 1)
     }
   }
-  const undo = () => setForm(JSON.parse(saved.current))
+  saveRef.current = save
 
   const addSub = async (username) => {
     setErr('')
@@ -144,17 +180,11 @@ export default function MagazineEdit() {
   }
   // creators sit in five levels (5 always … 1 rarely); the order within a level breaks ties
   const lanesOf = (subs) => Object.fromEntries(LEVELS.map((r) => [r, subs.filter((s) => levelOf(s.rank) === r)]))
-  const saveLanes = (lanes) => {
-    const subscriptions = LEVELS.flatMap((r) => lanes[r].map((s) => ({ ...s, rank: r })))
-    setMag({ ...mag, subscriptions }) // show it at once, then save
-    return attempt(async () => {
-      setMag(await api(`/magazines/${id}/order`, { method: 'PUT', body: { items: subscriptions.map((s) => ({ id: s.id, rank: s.rank })) } }))
-      setPreviewKey((k) => k + 1)
-    })
-  }
+  // level changes wait for Save, like every other preference
+  const saveLanes = (lanes) => setLevels(LEVELS.flatMap((r) => lanes[r].map((s) => ({ id: s.id, rank: r }))))
   // ↑ / ↓: within the level, and past its first or last place into the next level
   const move = (sub, up) => {
-    const lanes = lanesOf(mag.subscriptions)
+    const lanes = lanesOf(subs)
     const lv = levelOf(sub.rank)
     const lane = lanes[lv]
     const k = LEVELS.indexOf(lv)
@@ -169,8 +199,8 @@ export default function MagazineEdit() {
   // drag and drop: onto a card (before/after it) or onto an empty part of a level
   const moveTo = (dragged, at) => {
     if (dragged === at.id) return
-    const sub = mag.subscriptions.find((s) => s.id === dragged)
-    const lanes = lanesOf(mag.subscriptions.filter((s) => s.id !== dragged))
+    const sub = subs.find((s) => s.id === dragged)
+    const lanes = lanesOf(subs.filter((s) => s.id !== dragged))
     const lane = lanes[at.level]
     const j = at.id === null ? lane.length : lane.findIndex((s) => s.id === at.id) + (at.side === 'after' ? 1 : 0)
     lane.splice(j, 0, sub)
@@ -223,9 +253,6 @@ export default function MagazineEdit() {
   }
 
   const p = form.prefs
-  const leave = (e) => {
-    if (dirty && !window.confirm(t('Leave without saving your changes?'))) e.preventDefault()
-  }
   const toggles = (items, values, onChange) => (
     <div className="checks">
       {items.map(([k, label]) => (
@@ -237,7 +264,6 @@ export default function MagazineEdit() {
     </div>
   )
 
-  const subs = mag.subscriptions
   const groupName = (s) => mag.groups.find((g) => g.id === s.group_id)?.name
   const drop = (e) => {
     e.preventDefault()
@@ -317,7 +343,7 @@ export default function MagazineEdit() {
 
   return (
     <div className="page">
-      <Back to="/magazines" onClick={leave} />
+      <Back to="/magazines" />
       <div className="page-head">
         <h1>{mag.title}</h1>
         <a className="btn only-small" href="#print">{t('Preview & print ↓')}</a>
@@ -468,11 +494,11 @@ export default function MagazineEdit() {
             <p className="ok" role="status">{t('No. {n} is ready.', { n: lastIssue.number })} <button className="link" onClick={() => setReading(true)}>{t('Read magazine')}</button></p>
           )}
           <p className="hint">{t('Next automatic issue: {d}', { d: fmtDate(mag.next_issue_at) })}</p>
-          <PagePreview magId={id} settings={form} refreshKey={previewKey} explain />
+          <p className="hint save-state" role="status">{saving || dirty ? t('Saving…') : t('All changes saved')}</p>
+          <PagePreview magId={id} settings={form} refreshKey={previewKey} />
         </aside>
       </div>
       {reading && <IssueViewer issue={lastIssue} onClose={() => setReading(false)} />}
-      <SaveBar dirty={dirty} msg={msg} onUndo={undo} onSave={save} />
     </div>
   )
 }
