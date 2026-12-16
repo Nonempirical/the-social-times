@@ -265,6 +265,10 @@ caption, and the preview refines itself. Without an AI key, keywords read the de
 ### Post pool and daily fetch
 
 Every creator someone follows, and the study's creator list, is fetched again once a day (`REFRESH_HOURS`)
-and new posts are labelled right away. Issues choose from the last `POOL_DAYS` (14) days whatever "Issued"
-says, so all participants and versions draw from the same pool. To fit a small data volume, only each
-creator's `KEEP_PER_CREATOR` (30) newest posts are kept, plus any post a printed issue shows.
+and new posts are labelled right away. A new creator is loaded with its `POSTS_PER_CREATOR` (30) newest
+posts, however old (up to `MAX_POST_AGE_DAYS`, 365); a daily refresh asks for at most `POSTS_PER_REFRESH`
+(4) new ones. Issues choose from each creator's `KEEP_PER_CREATOR` (30) newest posts, whatever "Issued"
+says, so all participants and versions draw from the same pool, even for creators who have not posted
+lately. "How recent" decays gently (`RECENCY_DAYS`, 60: a month-old post still scores 0.6), so older posts
+stay in the running. To fit a small data volume, only those 30 posts per creator are kept, plus any post a
+printed issue shows.

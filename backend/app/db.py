@@ -178,6 +178,10 @@ def init_db():
             for pos, (sid,) in enumerate(ids):
                 c.execute("UPDATE subscriptions SET position=? WHERE id=?", (pos, sid))
         c.execute("PRAGMA user_version=3")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 4:
+        # each creator now brings its 30 newest posts (was 4): load everyone in full once more
+        c.execute("UPDATE creators SET last_fetched_at=NULL WHERE source='instagram'")
+        c.execute("PRAGMA user_version=4")
 
 
 def backup(dest) -> None:

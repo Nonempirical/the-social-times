@@ -6,7 +6,7 @@ participant's weights (their personal "model", stored as JSON in magazines.prefs
   creator_rank  the creator's level 1-5 (rarely … always), nudged by its place within the level
   engagement    percentile of (likes + 3*comments) within that creator's own posts,
                 so small family accounts are not drowned out by celebrities
-  recency       exp decay over the issue window
+  recency       exp decay with the post's age (RECENCY_DAYS)
   importance    max of the importance filters the participant ticked
                 (high engagement, or one of the topics in topics.py)
   relevance     Claude's 0..1 match against the free-text description
@@ -80,7 +80,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     from . import study  # here, as study imports this module
     prefs = study.apply(merged_prefs(mag["prefs"]), study.version_of_user(mag["user_id"]))
-    days = config.POOL_DAYS  # not the "Issued" interval: the same pool for everyone (study)
+    days = INTERVAL_DAYS.get(mag["interval"], 7)
     subs = q("SELECT * FROM subscriptions WHERE magazine_id=?", (mag["id"],))
     if not subs:
         return {"window_days": days, "window_start": (now - timedelta(days=days)).isoformat(), "posts": [],
@@ -117,16 +117,17 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
         equal = sum(1 for x in vals if x == e)
         return (below + 0.5 * (equal - 1)) / (len(vals) - 1)
 
-    # time window; widen (up to 3x) if there is too little to print
+    # the pool: each creator's KEEP_PER_CREATOR newest posts, however old, and not the "Issued" interval,
+    # so every participant and version chooses from the same posts (User Study II)
     need = slots_for(mag["page_limit"])
-    window = days
-    for factor in (1, 2, 3):
-        window = days * factor
-        start = now - timedelta(days=window)
-        in_window = [p for p in all_posts if parse_dt(p["taken_at"]) >= start]
-        if len(in_window) >= need * 1.5 or factor == 3:  # head-room for filtered posts
-            break
-    start = now - timedelta(days=window)
+    per: dict[str, int] = {}
+    in_window = []
+    for p in sorted(all_posts, key=lambda p: p["taken_at"], reverse=True):
+        per[p["username"]] = per.get(p["username"], 0) + 1
+        if per[p["username"]] <= config.KEEP_PER_CREATOR:
+            in_window.append(p)
+    start = min((parse_dt(p["taken_at"]) for p in in_window), default=now - timedelta(days=days))
+    window = max(1, (now - start).days)
 
     rel = llm.relevance(prefs["prompt"], in_window, owner=mag["id"])
 
@@ -150,7 +151,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
         comp = {
             "creator_rank": priority[p["username"]],
             "engagement": eng,
-            "recency": math.exp(-age_days / max(window / 2, 0.5)),
+            "recency": math.exp(-age_days / config.RECENCY_DAYS),  # gentle: older posts stay in the running
             "importance": max([eng if imp.get("high_engagement") else 0,
                                1 if matched else 0]),
             "relevance": rel[p["shortcode"]]["score"],

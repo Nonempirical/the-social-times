@@ -300,7 +300,7 @@ def _apify_request(usernames: list[str], since: datetime | None) -> list[dict]:
     body = {
         "directUrls": [f"https://www.instagram.com/{u}/" for u in usernames],
         "resultsType": config.APIFY_RESULTS_TYPE,
-        "resultsLimit": config.POSTS_PER_CREATOR,
+        "resultsLimit": config.POSTS_PER_REFRESH if since else config.POSTS_PER_CREATOR,
         "addParentData": False,
     }
     if since:
@@ -377,7 +377,7 @@ def apify_fetch_many(usernames: list[str], since: datetime | None = None
                     continue  # also skips old pinned posts
                 posts.append((taken, p))
             posts.sort(key=lambda x: x[0], reverse=True)
-            posts = posts[:config.POSTS_PER_CREATOR]
+            posts = posts[:config.POSTS_PER_REFRESH if since else config.POSTS_PER_CREATOR]
             images = list(pool.map(lambda x: _download(x[1].get("displayUrl")), posts))
             out[u] = (names.get(u), [FetchedPost(
                 shortcode=p["shortCode"], taken_at=taken, caption=p.get("caption") or "",
@@ -508,7 +508,7 @@ def demo_fetch(username: str) -> tuple[str, list[FetchedPost]]:
     posts = []
     picks = rnd.sample(DEMO_CAPTIONS, n)
     for i, (kind, caption) in enumerate(picks):
-        age = timedelta(days=rnd.uniform(0, config.MAX_POST_AGE_DAYS - 5), hours=rnd.uniform(0, 23))
+        age = timedelta(days=rnd.uniform(0, 35), hours=rnd.uniform(0, 23))
         sc = f"demo_{username}_{i}"
         likes = int(base_likes * rnd.uniform(0.3, 2.5) * (1.8 if "!" in caption else 1))
         posts.append(FetchedPost(

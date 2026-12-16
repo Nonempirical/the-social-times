@@ -43,12 +43,14 @@ IG_SESSION_FILE = os.getenv("IG_SESSION_FILE", "").strip()  # path written by `i
 FETCH_DELAY_MIN = _float("FETCH_DELAY_MIN", 20)  # seconds between two profiles
 FETCH_DELAY_MAX = _float("FETCH_DELAY_MAX", 45)
 RATE_LIMIT_PAUSE_MIN = _float("RATE_LIMIT_PAUSE_MIN", 30)  # pause the queue after a 429/401
-POSTS_PER_CREATOR = int(_float("POSTS_PER_CREATOR", 4))  # newest posts kept per creator (Apify: billed per post)
-MAX_POST_AGE_DAYS = int(_float("MAX_POST_AGE_DAYS", 40))
-# Posts an issue chooses from: the last POOL_DAYS days (widened up to 3x if too few), the same whatever
-# "Issued" (daily, weekly, monthly) says, so every participant and version draws from the same pool.
-POOL_DAYS = int(_float("POOL_DAYS", 14))
-KEEP_PER_CREATOR = int(_float("KEEP_PER_CREATOR", 30))  # newest posts kept per creator (the data volume is small)
+POSTS_PER_CREATOR = int(_float("POSTS_PER_CREATOR", 30))  # newest posts loaded the first time (Apify: billed per post)
+POSTS_PER_REFRESH = int(_float("POSTS_PER_REFRESH", 4))  # at most this many new posts per creator in a daily refresh
+MAX_POST_AGE_DAYS = int(_float("MAX_POST_AGE_DAYS", 365))  # older posts are not loaded at all
+# Posts an issue chooses from: each creator's KEEP_PER_CREATOR newest, however old, whatever "Issued"
+# (daily, weekly, monthly) says, so every participant and version draws from the same pool. Older posts
+# are deleted (the data volume is small), except those a printed issue shows.
+KEEP_PER_CREATOR = int(_float("KEEP_PER_CREATOR", 30))
+RECENCY_DAYS = _float("RECENCY_DAYS", 60)  # "how recent" counts 1 for today, 0.6 after a month, 0.2 after three
 REFRESH_HOURS = _float("REFRESH_HOURS", 24 if SCRAPER_MODE == "apify" else 12)
 
 # Apify (SCRAPER_MODE=apify). Token: https://console.apify.com/settings/integrations
