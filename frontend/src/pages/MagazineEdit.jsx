@@ -48,7 +48,6 @@ export default function MagazineEdit() {
   const [form, setForm] = useState(null) // editable copy of title/interval/page_limit/prefs
   const saved = useRef(null)
   const [newSub, setNewSub] = useState('')
-  const [toCheck, setToCheck] = useState(() => new Set()) // creators added on this page, not yet confirmed
   const [dragId, setDragId] = useState(null) // creator card being dragged
   const [dropAt, setDropAt] = useState(null) // { id, side: 'before' | 'after' }
   const [newGroup, setNewGroup] = useState(null) // text while the "new group" field is open
@@ -122,20 +121,12 @@ export default function MagazineEdit() {
     setErr('')
     try {
       const m = await api(`/magazines/${id}/subscriptions`, { method: 'POST', body: { username } })
-      const before = new Set(mag.subscriptions.map((s) => s.username))
-      const added = m.subscriptions.find((s) => !before.has(s.username))
-      if (added) setToCheck((c) => new Set(c).add(added.username)) // ask "is this the right person?" once loaded
       setMag(m)
       setNewSub('')
     } catch (e) {
       setErr(e.message)
     }
   }
-  const confirmed = (s) => setToCheck((c) => {
-    const n = new Set(c)
-    n.delete(s.username)
-    return n
-  })
   // runs a request and shows its error message instead of failing silently
   const attempt = async (fn) => {
     setErr('')
@@ -185,7 +176,6 @@ export default function MagazineEdit() {
   })
   const removeSub = (sub, ask = true) => {
     if (ask && !window.confirm(t('Remove @{u} from this magazine?', { u: sub.username }))) return
-    confirmed(sub)
     return attempt(async () => {
       setMag(await api(`/subscriptions/${sub.id}`, { method: 'DELETE' }))
       setPreviewKey((k) => k + 1)
@@ -295,24 +285,6 @@ export default function MagazineEdit() {
           onClick={() => setOpenSub(openSub === s.id ? null : s.id)}>⋯</button>
       </div>
       {s.error && s.status !== 'ready' && <p className="hint">{tServer(s.error)}</p>}
-      {toCheck.has(s.username) && s.status === 'ready' && (
-        <div className="check-who" role="group" aria-label={t('Is this the right person?')}>
-          {s.preview_url && <img src={s.preview_url} alt={t('Latest post by @{u}', { u: s.username })} />}
-          <div>
-            <p className="strong">{t('Is this the right person?')}</p>
-            <p className="small muted">{t('{name} (@{u}), latest post shown.', { name: s.full_name || s.username, u: s.username })}</p>
-            <div className="actions">
-              <button className="btn primary" onClick={() => confirmed(s)}>{t('Yes, that’s right')}</button>
-              <button className="btn" onClick={() => removeSub(s, false)}>{t('No, remove')}</button>
-            </div>
-          </div>
-        </div>
-      )}
-      {toCheck.has(s.username) && ['private', 'not_found'].includes(s.status) && (
-        <div className="actions">
-          <button className="btn" onClick={() => removeSub(s, false)}>{t('Remove')}</button>
-        </div>
-      )}
       {openSub === s.id && (
         <div className="sub-options">
           {full && mag.groups.length > 0 && (

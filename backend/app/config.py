@@ -126,3 +126,11 @@ STUDY_CREATORS = [c.strip().lstrip("@").lower() for c in os.getenv("STUDY_CREATO
     "smittenkitchen", "nasa", "ottolenghi", "natgeo", "nprmusic", "reuters", "olympics", "fotografiska.stockholm",
     "nationalmuseumswe", "naturhistoriska", "skansen", "svt", "goteborgsposten", "swewnt", "kimkardashian",
     "oliviarodrigo"])).split(",") if c.strip()]
+# Names shown for them in the list (Appendix C)
+STUDY_CREATOR_NAMES = {
+    "smittenkitchen": "Smitten Kitchen", "nasa": "NASA", "ottolenghi": "Yotam Ottolenghi", "natgeo": "National Geographic",
+    "nprmusic": "NPR Music", "reuters": "Reuters", "olympics": "Olympics", "fotografiska.stockholm": "Fotografiska Stockholm",
+    "nationalmuseumswe": "Nationalmuseum", "naturhistoriska": "Naturhistoriska riksmuseet", "skansen": "Skansen",
+    "svt": "SVT", "goteborgsposten": "Göteborgs-Posten", "swewnt": "Damlandslaget", "kimkardashian": "Kim Kardashian",
+    "oliviarodrigo": "Olivia Rodrigo",
+}

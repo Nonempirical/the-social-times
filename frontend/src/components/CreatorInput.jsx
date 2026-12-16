@@ -1,11 +1,16 @@
 import { useEffect, useId, useState } from 'react'
 import { api } from '../api.js'
 import { t } from '../i18n.js'
-import Avatar from './Avatar.jsx'
 
 // "Add a creator" field. Focusing it opens the study's creator list; typing filters it and also suggests
 // creators other participants already follow (free: nothing is fetched from Instagram).
 // Picking one, or pressing Add, calls onAdd(username). `known` (usernames already added) refreshes the list.
+// "National Geographic" -> NG, "smittenkitchen" -> SM
+const initials = (name) => {
+  const words = name.replace(/[@._-]+/g, ' ').trim().split(/\s+/)
+  return (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase()
+}
+
 export default function CreatorInput({ magId, value, onChange, onAdd, known = '' }) {
   const [hits, setHits] = useState([])
   const [open, setOpen] = useState(false)
@@ -71,7 +76,9 @@ export default function CreatorInput({ magId, value, onChange, onAdd, known = ''
             {hits.map((h, i) => (
               <li key={h.username} id={`${listId}-${i}`} role="option" aria-selected={i === active}
                 className={i === active ? 'active' : ''} onMouseDown={(e) => { e.preventDefault(); pick(h) }}>
-                {h.preview_url ? <img className="suggest-pic" src={h.preview_url} alt="" /> : <Avatar src={h.avatar_url} />}
+                {h.avatar_url || h.preview_url
+                  ? <img className="suggest-pic" src={h.avatar_url || h.preview_url} alt="" />
+                  : <span className="suggest-pic suggest-ini" aria-hidden>{initials(h.full_name || h.username)}</span>}
                 <span>
                   <span className="strong">{h.full_name || h.username}</span>
                   <span className="small muted"> @{h.username}</span>

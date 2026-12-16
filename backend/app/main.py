@@ -207,7 +207,7 @@ def magazine_public(m: dict, full: bool = False) -> dict:
         out["groups"] = q("SELECT id, name FROM groups WHERE magazine_id=? ORDER BY id", (m["id"],))
         previews = latest_pictures([s["username"] for s in subs])
         out["subscriptions"] = [{
-            "id": s["id"], "username": s["username"], "full_name": s["full_name"] or "", "rank": s["rank"] or 3, "position": s["position"], "max_posts": s["max_posts"] or 0,
+            "id": s["id"], "username": s["username"], "full_name": config.STUDY_CREATOR_NAMES.get(s["username"]) or s["full_name"] or "", "rank": s["rank"] or 3, "position": s["position"], "max_posts": s["max_posts"] or 0,
             "group_id": s["group_id"], "content_types": jload(s["content_types"], None), "status": s["status"] or "queued",
             "error": s["error"] or "", "post_count": s["post_count"] or 0, "last_fetched_at": s["last_fetched_at"],
             "avatar_url": links.avatar_url(s["username"]), "preview_url": previews.get(s["username"]),
@@ -311,7 +311,7 @@ def suggest_creators(mag_id: int, q_: str = Query(default="", alias="q"), u=Depe
     names = {r["username"]: r["full_name"] or "" for r in q(
         f"SELECT username, full_name FROM creators WHERE source=? AND username IN ({','.join('?' * len(config.STUDY_CREATORS))})",
         [source, *config.STUDY_CREATORS])} if config.STUDY_CREATORS else {}
-    pool = [{"username": c, "full_name": names.get(c, ""), "post_count": 0, "followers": 0, "study": i}
+    pool = [{"username": c, "full_name": config.STUDY_CREATOR_NAMES.get(c) or names.get(c, ""), "post_count": 0, "followers": 0, "study": i}
             for i, c in enumerate(config.STUDY_CREATORS) if c not in have]
     if len(term) >= 2:
         listed = set(config.STUDY_CREATORS)

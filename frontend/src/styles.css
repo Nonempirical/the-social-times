@@ -96,11 +96,12 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .inline-form { display: flex; gap: 0.5rem; }
 .inline-form input { flex: 1; min-width: 0; }
 .suggest-wrap { position: relative; }
-.suggest { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin: 0.25rem 0 0; padding: 0; list-style: none; background: var(--paper); border: 1px solid var(--ink); max-height: 22rem; overflow-y: auto; }
+.suggest { position: absolute; z-index: 30; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15); top: 100%; left: 0; right: 0; margin: 0.25rem 0 0; padding: 0; list-style: none; background: var(--paper); border: 1px solid var(--ink); max-height: 22rem; overflow-y: auto; }
 .suggest li { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; cursor: pointer; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
 .suggest li:first-child { border-top: 0; }
 .suggest li:hover, .suggest li.active { background: var(--soft); }
-.suggest-pic { flex: none; width: 2.5rem; height: 2.5rem; object-fit: cover; }
+.suggest-pic { flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; object-fit: cover; }
+.suggest-ini { display: grid; place-items: center; background: var(--soft); border: 1px solid var(--rule); font-size: 0.65rem; font-weight: 700; }
 .check-who { display: flex; gap: 1rem; align-items: flex-start; background: var(--soft); padding: 1rem; margin-top: 0.75rem; }
 .check-who img { flex: none; width: 5rem; height: 5rem; object-fit: cover; }
 .check-who p { margin: 0 0 0.25rem; }
