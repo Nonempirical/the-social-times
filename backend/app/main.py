@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, embed, issues, links, pdf, scraper, study
+from . import config, issues, links, pdf, scraper, study
 from .db import ex, init_db, jload, now_iso, q, q1, tx
 from .ranking import merged_prefs, rank_magazine, slots_for
 from .worker import BACKUP_DIR, make_backup, worker
@@ -37,7 +37,6 @@ def check_config():
 async def lifespan(app: FastAPI):
     check_config()
     init_db()
-    embed.start()
     worker.start()
     yield
     worker.stop()

@@ -256,9 +256,15 @@ typing filters the list.
 
 ### Version A: how the description is matched
 
-One AI call turns the description into preferences (topics to boost or drop, leave out ads or kinds of
-post, themes). Every post is scored at once from its cached labels and a local multilingual embedding
-(`EMBED_MODEL`, fastembed/ONNX, about 220 MB, built into the Docker image so the data volume stays free; locally downloaded once into `DATA_DIR/models`; `EMBEDDINGS=false`
-turns it off). The best `RERANK_TOP` (20) posts are then read by the AI in the background, with the picture
-when there is hardly any caption, and the preview refines itself. Without an AI key, keywords read the
-description.
+One AI call turns the description into preferences: topics to boost or drop, ads and kinds of post to
+leave out, and themes with the words that point to them in English, Swedish and German. Every post is then
+scored at once from its cached labels and those words, so the preview updates instantly. The best
+`RERANK_TOP` (20) posts are read by the AI in the background, with the picture when there is hardly any
+caption, and the preview refines itself. Without an AI key, keywords read the description.
+
+### Post pool and daily fetch
+
+Every creator someone follows, and the study's creator list, is fetched again once a day (`REFRESH_HOURS`)
+and new posts are labelled right away. Issues choose from the last `POOL_DAYS` (14) days whatever "Issued"
+says, so all participants and versions draw from the same pool. To fit a small data volume, only each
+creator's `KEEP_PER_CREATOR` (30) newest posts are kept, plus any post a printed issue shows.

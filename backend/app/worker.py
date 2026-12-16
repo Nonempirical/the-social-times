@@ -240,8 +240,10 @@ class Worker:
         while not self._stop:
             time.sleep(60)
             try:
-                for r in q("SELECT DISTINCT username FROM subscriptions"):
-                    self.enqueue(r["username"])
+                # every creator someone follows, and the study's list, is fetched again once REFRESH_HOURS
+                # (24 with Apify) have passed: new posts come in daily and are labelled right away
+                for u in {r["username"] for r in q("SELECT DISTINCT username FROM subscriptions")} | set(config.STUDY_CREATORS):
+                    self.enqueue(u)
                 self._backfill_avatar()
                 if config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
                     llm.label_posts([r["shortcode"] for r in q(
@@ -280,18 +282,24 @@ def make_backup():
 
 
 def cleanup_old_posts():
-    """Posts (and their pictures) older than 3x MAX_POST_AGE_DAYS that no printed issue shows."""
+    """Posts (and their pictures) that no printed issue shows and that are older than 3x MAX_POST_AGE_DAYS
+    or beyond a creator's KEEP_PER_CREATOR newest."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=3 * config.MAX_POST_AGE_DAYS)).isoformat(timespec="seconds")
     keep = set()
     for i in q("SELECT details FROM issues"):
         keep |= {p.get("shortcode") for p in jload(i["details"], {}).get("posts", [])}
-    old = [p for p in q("SELECT shortcode, image_file FROM posts WHERE taken_at < ?", (cutoff,)) if p["shortcode"] not in keep]
+    rows = q("SELECT shortcode, image_file, username, taken_at FROM posts ORDER BY username, taken_at DESC")
+    rank, old = {}, []
+    for p in rows:
+        rank[p["username"]] = rank.get(p["username"], 0) + 1
+        if p["shortcode"] not in keep and (p["taken_at"] < cutoff or rank[p["username"]] > config.KEEP_PER_CREATOR):
+            old.append(p)
     for p in old:
         if p["image_file"]:
             (config.MEDIA_DIR / p["image_file"]).unlink(missing_ok=True)
     with tx() as c:
         for p in old:
-            for table in ("posts", "post_labels", "relevance", "post_vectors"):
+            for table in ("posts", "post_labels", "relevance"):
                 c.execute(f"DELETE FROM {table} WHERE shortcode=?", (p["shortcode"],))
     if old:
         log.info("deleted %d old posts", len(old))

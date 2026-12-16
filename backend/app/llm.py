@@ -5,9 +5,9 @@
    (photo / shared), a life-event and a holiday score, and a one-line
    description of the image.
 2. relevance(): version A. One call turns the participant's own words into preferences (topics to boost
-   or drop, ads and kinds to leave out, themes); posts are scored at once from their labels and local
-   embeddings (embed.py), and the best few are read by the AI in the background (with the picture when
-   there is little caption).
+   or drop, ads and kinds to leave out, themes with the words that point to them in English, Swedish and
+   German); posts are scored at once from their labels and those words, and the best few are read by the
+   AI in the background (with the picture when there is little caption).
 
 Without OPENAI_API_KEY, GROQ_API_KEY or ANTHROPIC_API_KEY every function falls back to the heuristics below,
 so the prototype keeps working (just less cleverly).
@@ -255,7 +255,6 @@ def label_posts(shortcodes: list[str]):
                 " labelled_at) VALUES (?,?,?,?,?,?,?)",
                 (sc, lab["kind"], int(lab["sponsored"]), json.dumps(lab["topics"]), lab.get("description", ""), src, now_iso()),
             )
-            c.execute("DELETE FROM post_vectors WHERE shortcode=?", (sc,))  # made again from the new description
 
 
 # --------------------------------------------------------------------------
@@ -284,7 +283,7 @@ REL_SCHEMA = {
 
 
 def prompt_hash(prompt: str) -> str:
-    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|3|{prompt.strip()}".encode()).hexdigest()[:16]
+    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|4|{prompt.strip()}".encode()).hexdigest()[:16]
 
 
 def _rel_prompt(prompt: str, batch: list[dict], labels: dict[str, dict], max_caption: int | None = None) -> str:
@@ -315,7 +314,7 @@ def _scores(data: dict | None, batch: list[dict]) -> dict[str, dict]:
 
 # --------------------------------------------------------------------------
 # Version A: what a description asks for (one call per description), then a fast score per post
-# from the cached labels and local embeddings; the AI reads only the best few posts itself.
+# from the cached labels and the description's own words; the AI reads only the best few posts itself.
 # --------------------------------------------------------------------------
 KINDS = ["photo", "video", "text", "shared"]
 INTENT_SCHEMA = {
@@ -327,12 +326,15 @@ INTENT_SCHEMA = {
         "exclude_kinds": {"type": "array", "items": {"type": "string", "enum": KINDS}},
         "themes": {"type": "array", "items": {"type": "string"}},
         "avoid_themes": {"type": "array", "items": {"type": "string"}},
+        "keywords": {"type": "array", "items": {"type": "string"}},
+        "avoid_keywords": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["boost_topics", "drop_topics", "exclude_sponsored", "exclude_kinds", "themes", "avoid_themes"],
+    "required": ["boost_topics", "drop_topics", "exclude_sponsored", "exclude_kinds", "themes", "avoid_themes",
+                 "keywords", "avoid_keywords"],
     "additionalProperties": False,
 }
 EMPTY_INTENT = {"boost_topics": [], "drop_topics": [], "exclude_sponsored": False, "exclude_kinds": [],
-                "themes": [], "avoid_themes": []}
+                "themes": [], "avoid_themes": [], "keywords": [], "avoid_keywords": []}
 
 
 def _intent_prompt(prompt: str) -> str:
@@ -349,7 +351,11 @@ def _intent_prompt(prompt: str) -> str:
         "- themes / avoid_themes: every specific subject they mention wanting / not wanting, also when a topic "
         "above covers it, as short phrases of 1 to 5 words (e.g. \"weddings\", \"space exploration\", \"celebrity gossip\"). "
         "One subject per phrase, in English; if the description is in another language, add the same subject in "
-        "that language as a separate phrase."
+        "that language as a separate phrase.\n"
+        "- keywords / avoid_keywords: for those themes, 10 to 40 lowercase words or word beginnings a caption about "
+        "them would contain, in English, Swedish and German (e.g. for baking: \"bak\", \"cake\", \"kaka\", \"kuchen\", "
+        "\"bun\", \"bulle\", \"bread\", \"bröd\", \"brot\", \"recipe\", \"recept\", \"rezept\"). Avoid words "
+        "so common they match almost everything."
     )
 
 
@@ -365,8 +371,8 @@ def heuristic_intent(prompt: str) -> dict:
     out["exclude_sponsored"] = any(_AD_WORDS.match(w) for w in neg)
     out["exclude_kinds"] = [k for k, r in _KIND_WORDS.items() if any(re.match(r, w) for w in neg)]
     used = lambda w: _AD_WORDS.match(w) or any(re.match(r, w) for r in _KIND_WORDS.values())
-    out["themes"] = sorted(w for w in pos if not used(w))
-    out["avoid_themes"] = sorted(w for w in neg if not used(w))
+    out["themes"] = out["keywords"] = sorted(w for w in pos if not used(w))
+    out["avoid_themes"] = out["avoid_keywords"] = sorted(w for w in neg if not used(w))
     return out
 
 
@@ -388,6 +394,8 @@ def prompt_intent(prompt: str) -> tuple[dict, str]:
         intent["exclude_kinds"] = [k for k in intent["exclude_kinds"] if k in KINDS]
         intent["themes"] = [str(x)[:60] for x in intent["themes"]][:12]
         intent["avoid_themes"] = [str(x)[:60] for x in intent["avoid_themes"]][:12]
+        for k in ("keywords", "avoid_keywords"):
+            intent[k] = sorted({str(x).strip().lower()[:30] for x in intent[k] if len(str(x).strip()) >= 3})[:60]
         src = "llm"
     else:
         intent, src = heuristic_intent(prompt), "heuristic"
@@ -396,47 +404,33 @@ def prompt_intent(prompt: str) -> tuple[dict, str]:
     return intent, src
 
 
-def _norm(sim: float) -> float:
-    """Cosine similarity of a post and a theme -> 0 (unrelated) .. 1 (clearly about it)."""
-    return max(0.0, min(1.0, (sim - 0.2) / 0.35))
+def _hits(words: list[str], text: str) -> list[str]:
+    """Words of the description found at the start of a word in the post."""
+    return [w for w in words if re.search(r"(?<!\w)" + re.escape(w.rstrip("s")), text)]
 
 
 def _fast_scores(prompt: str, posts: list[dict]) -> dict[str, dict]:
-    from . import embed
     intent, src = prompt_intent(prompt)
-    vecs = embed.for_posts(posts)
-    want = embed.themes(intent["themes"]) if vecs else None
-    avoid = embed.themes(intent["avoid_themes"]) if vecs else None
     boost, drop = set(intent["boost_topics"]), set(intent["drop_topics"])
+    want = intent.get("keywords") or intent["themes"]
+    avoid = intent.get("avoid_keywords") or intent["avoid_themes"]
     out = {}
     for p in posts:
         text = ((p.get("caption") or "") + " " + (p.get("description") or "")).lower()
         topics = set(p.get("topics") or [])
-        v = vecs.get(p["shortcode"])
-        if v is not None and want is not None:
-            sp, wi = max(((float(want[i] @ v), i) for i in range(len(want))), default=(0.0, -1))
-        else:
-            hits = [t for t in intent["themes"] if t.lower().rstrip("s") in text]
-            sp, wi = (0.55, intent["themes"].index(hits[0])) if hits else (0.0, -1)
-        if v is not None and avoid is not None:
-            sn, ai = max(((float(avoid[i] @ v), i) for i in range(len(avoid))), default=(0.0, -1))
-        else:
-            hits = [t for t in intent["avoid_themes"] if t.lower().rstrip("s") in text]
-            sn, ai = (0.55, intent["avoid_themes"].index(hits[0])) if hits else (0.0, -1)
-        pos = max(0.8 if topics & boost else 0.0, _norm(sp))
-        neg = max(0.9 if topics & drop else 0.0, _norm(sn))
+        hp, hn = _hits(want, text), _hits(avoid, text)
+        pos = max(0.8 if topics & boost else 0.0, min(1.0, 0.45 * len(hp)))
+        neg = max(0.9 if topics & drop else 0.0, min(1.0, 0.6 * len(hn)))
         score = max(0.0, min(1.0, 0.5 + 0.5 * pos - 0.5 * neg))
         excluded = None
         if intent["exclude_sponsored"] and p.get("sponsored"):
             excluded = "you asked to leave out ads"
         elif ("video" if p.get("is_video") else p.get("kind")) in intent["exclude_kinds"]:
             excluded = "your description leaves out this kind of post"
-        if neg >= pos and neg > 0.3:
-            reason = f"you'd rather not see {intent['avoid_themes'][ai]}" if ai >= 0 and _norm(sn) >= 0.9 * neg \
-                else "you excluded " + ", ".join(sorted(topics & drop))
-        elif pos > 0.3:
-            reason = f"about {intent['themes'][wi]}" if wi >= 0 and _norm(sp) >= 0.9 * pos \
-                else "mentions " + ", ".join(sorted(topics & boost))
+        if neg >= pos and neg > 0:
+            reason = "you'd rather not see " + ", ".join(hn[:3] or sorted(topics & drop))
+        elif pos > 0:
+            reason = "mentions " + ", ".join(hp[:3] or sorted(topics & boost))
         else:
             reason = "nothing in your description applies"
         out[p["shortcode"]] = {"score": score, "reason": reason, "source": f"fast-{src}", "excluded": excluded}

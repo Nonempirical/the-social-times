@@ -80,7 +80,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     from . import study  # here, as study imports this module
     prefs = study.apply(merged_prefs(mag["prefs"]), study.version_of_user(mag["user_id"]))
-    days = INTERVAL_DAYS.get(mag["interval"], 7)
+    days = config.POOL_DAYS  # not the "Issued" interval: the same pool for everyone (study)
     subs = q("SELECT * FROM subscriptions WHERE magazine_id=?", (mag["id"],))
     if not subs:
         return {"window_days": days, "window_start": (now - timedelta(days=days)).isoformat(), "posts": [],

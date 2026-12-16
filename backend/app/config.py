@@ -45,6 +45,10 @@ FETCH_DELAY_MAX = _float("FETCH_DELAY_MAX", 45)
 RATE_LIMIT_PAUSE_MIN = _float("RATE_LIMIT_PAUSE_MIN", 30)  # pause the queue after a 429/401
 POSTS_PER_CREATOR = int(_float("POSTS_PER_CREATOR", 4))  # newest posts kept per creator (Apify: billed per post)
 MAX_POST_AGE_DAYS = int(_float("MAX_POST_AGE_DAYS", 40))
+# Posts an issue chooses from: the last POOL_DAYS days (widened up to 3x if too few), the same whatever
+# "Issued" (daily, weekly, monthly) says, so every participant and version draws from the same pool.
+POOL_DAYS = int(_float("POOL_DAYS", 14))
+KEEP_PER_CREATOR = int(_float("KEEP_PER_CREATOR", 30))  # newest posts kept per creator (the data volume is small)
 REFRESH_HOURS = _float("REFRESH_HOURS", 24 if SCRAPER_MODE == "apify" else 12)
 
 # Apify (SCRAPER_MODE=apify). Token: https://console.apify.com/settings/integrations
@@ -135,8 +139,4 @@ STUDY_CREATOR_NAMES = {
     "oliviarodrigo": "Olivia Rodrigo",
 }
 
-# Version A: local embeddings for the description's themes (embed.py). Multilingual, about 220 MB.
-EMBEDDINGS = _bool("EMBEDDINGS", True)
-EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2").strip()
-EMBED_CACHE_DIR = os.getenv("EMBED_CACHE_DIR", "").strip() or str(DATA_DIR / "models")  # the Docker image sets /app/models
 RERANK_TOP = int(_float("RERANK_TOP", 20))  # best posts the AI then reads itself (with the picture if there is little text)
