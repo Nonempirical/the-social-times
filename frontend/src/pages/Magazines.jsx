@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Back from '../components/Back.jsx'
 import MagMark from '../components/MagMark.jsx'
+import TrashIcon from '../components/TrashIcon.jsx'
+import { useConfirm } from '../components/Confirm.jsx'
 import { api, fmtDate, INTERVALS } from '../api.js'
 import { t } from '../i18n.js'
 
 export default function Magazines() {
   const [mags, setMags] = useState(null)
+  const [confirm, dialog] = useConfirm()
   const nav = useNavigate()
   useEffect(() => {
     api('/magazines').then(setMags)
@@ -18,7 +21,8 @@ export default function Magazines() {
   }
 
   const remove = async (m) => {
-    if (!window.confirm(t('Delete “{title}” and all its issues?', { title: m.title }))) return
+    if (!await confirm({ title: t('Delete “{title}”?', { title: m.title }), text: t('The magazine and all its issues are deleted. This can’t be undone.'),
+      action: t('Delete magazine') })) return
     await api(`/magazines/${m.id}`, { method: 'DELETE' })
     setMags((ms) => ms.filter((x) => x.id !== m.id))
   }
@@ -44,13 +48,12 @@ export default function Magazines() {
           </Link>
           <button className="mag-delete" onClick={() => remove(m)}
             aria-label={t('Delete “{title}” and all its issues?', { title: m.title }).replace(/\?$/, '')} title={t('Delete this magazine')}>
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
-            </svg>
+            <TrashIcon />
           </button>
           </div>
         ))}
       </div>
+      {dialog}
     </div>
   )
 }

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, fmtDate } from '../api.js'
 import { IssueViewer } from '../components/Viewer.jsx'
+import { useConfirm } from '../components/Confirm.jsx'
+import TrashIcon from '../components/TrashIcon.jsx'
 import { useUser } from '../App.jsx'
 import { t } from '../i18n.js'
 
@@ -10,6 +12,14 @@ export default function Dashboard() {
   const [issues, setIssues] = useState(null)
   const [mags, setMags] = useState([])
   const [reading, setReading] = useState(null) // the issue that is open
+  const [confirm, dialog] = useConfirm()
+
+  const remove = async (i) => {
+    const name = `${i.magazine_title} ${t('No. {n}', { n: i.number })}`
+    if (!await confirm({ title: t('Delete {name}?', { name }), text: t('It disappears from your issues. This can’t be undone.'), action: t('Delete issue') })) return
+    await api(`/issues/${i.id}`, { method: 'DELETE' })
+    setIssues((is) => is.filter((x) => x.id !== i.id))
+  }
 
   useEffect(() => {
     api('/issues').then(setIssues)
@@ -44,16 +54,23 @@ export default function Dashboard() {
       {issues && issues.length === 0 && <p className="muted">{t('Your printed issues will appear here.')}</p>}
       <div className="issue-grid">
         {issues?.map((i) => (
-          <button key={i.id} className="issue" onClick={() => setReading(i)}>
-            <div className="thumb">
-              <img src={i.thumb_url} alt={t('{title} issue {n}, first page', { title: i.magazine_title, n: i.number })} loading="lazy" />
-            </div>
-            <div className="strong">{i.magazine_title}</div>
-            <div className="small muted">{t('No. {n}', { n: i.number })} · {fmtDate(i.created_at)}</div>
-          </button>
+          <div key={i.id} className="issue-wrap">
+            <button className="issue" onClick={() => setReading(i)}>
+              <div className="thumb">
+                <img src={i.thumb_url} alt={t('{title} issue {n}, first page', { title: i.magazine_title, n: i.number })} loading="lazy" />
+              </div>
+              <div className="strong">{i.magazine_title}</div>
+              <div className="small muted">{t('No. {n}', { n: i.number })} · {fmtDate(i.created_at)}</div>
+            </button>
+            <button className="issue-delete tip tip-below" onClick={() => remove(i)} data-tip={t('Delete')}
+              aria-label={t('Delete {name}', { name: `${i.magazine_title} ${t('No. {n}', { n: i.number })}` })}>
+              <TrashIcon />
+            </button>
+          </div>
         ))}
       </div>
       {reading && <IssueViewer issue={reading} onClose={() => setReading(null)} />}
+      {dialog}
     </div>
   )
 }

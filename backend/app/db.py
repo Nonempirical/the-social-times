@@ -199,6 +199,11 @@ def init_db():
         c.execute("DELETE FROM prompt_intents")
         c.execute("DELETE FROM relevance")
         c.execute("PRAGMA user_version=5")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 6:
+        # participants can remove an issue from their list; it stays in the data for the study
+        if "hidden_at" not in [r[1] for r in c.execute("PRAGMA table_info(issues)")]:
+            c.execute("ALTER TABLE issues ADD COLUMN hidden_at TEXT")
+        c.execute("PRAGMA user_version=6")
 
 
 def backup(dest) -> None:

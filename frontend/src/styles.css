@@ -94,6 +94,15 @@ input:not([type='checkbox']):not([type='range']):focus-visible, textarea:focus-v
 .btn.accent:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
 .btn.danger { color: var(--danger); border-color: var(--danger); }
 .btn.danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+.btn.danger-fill { background: var(--danger); border-color: var(--danger); color: var(--paper); }
+.btn.danger-fill:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+/* confirmation dialog (components/Confirm.jsx) */
+.confirm { width: min(28rem, calc(100vw - 2.5rem)); padding: 1.75rem; border: 1px solid var(--ink); background: var(--sheet); color: var(--ink); box-shadow: 0 24px 48px -24px var(--shadow); }
+.confirm::backdrop { background: rgb(17 17 17 / 0.45); }
+.confirm h2 { margin-bottom: 0.75rem; }
+.confirm p { margin-bottom: 1.5rem; }
+.confirm .actions { justify-content: flex-end; }
+@media (max-width: 480px) { .confirm .actions .btn { flex: 1; } }
 .btn.icon { width: var(--control); padding: 0; flex: none; border-color: transparent; color: var(--muted); }
 .btn.icon:hover:not(:disabled) { background: var(--soft); color: var(--ink); border-color: transparent; }
 .btn.wide { width: 100%; }
@@ -183,6 +192,13 @@ details.card[open] { padding-bottom: 2rem; }
 .issue .thumb { position: relative; border: 1px solid var(--ink); aspect-ratio: 210 / 297; overflow: hidden; background: #fff; margin-bottom: 0.75rem; transition: transform 0.2s, box-shadow 0.2s; }
 .issue img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .issue:hover .thumb { transform: translateY(-3px); box-shadow: 0 14px 24px -14px var(--shadow); }
+.issue-wrap { position: relative; display: grid; }
+.issue-wrap .issue-delete.tip { position: absolute; }
+.issue-delete { position: absolute; top: 0.5rem; right: 0.5rem; z-index: 2; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 1px solid var(--ink); background: var(--sheet); color: var(--ink); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+.issue-wrap:hover .issue-delete, .issue-delete:focus-visible { opacity: 1; }
+.issue-delete:hover { background: var(--danger); border-color: var(--danger); color: var(--paper); }
+@media (hover: none) { .issue-delete { opacity: 1; } }
 .issue .small { font-size: 0.8125rem; margin-top: 0.125rem; }
 .mag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 1.5rem; }
 .mag-card { display: grid; gap: 1rem; text-decoration: none; border: 1px solid var(--ink); background: var(--sheet); padding: 1.5rem; transition: background-color 0.15s; }
@@ -284,8 +300,9 @@ dd { margin: 0; }
 .viewer { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; background: var(--stage); }
 .viewer[open] { display: flex; flex-direction: column; }
 .viewer-bar, .viewer-nav { flex: none; display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.5rem 1.25rem; background: var(--paper); }
-.viewer-bar { border-bottom: 1px solid var(--ink); }
+.viewer-bar { border-bottom: 1px solid var(--ink); padding-left: 2rem; padding-right: 2rem; gap: 1rem; }
 .viewer-nav { border-top: 1px solid var(--ink); gap: 1rem; font: 0.8125rem var(--mono); }
+.viewer-bar .back { background: none; border: 0; padding: 0 1rem 0 0; margin-right: 0.5rem; border-right: 1px solid var(--rule); cursor: pointer; color: var(--muted); }
 .viewer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 0.9375rem var(--mono); }
 .viewer > .error { margin: 0.5rem 1rem; }
 .viewer-stage { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 1.5rem; }
@@ -296,9 +313,9 @@ dd { margin: 0; }
 .viewer-page { overflow: hidden; background: #fff; box-shadow: 0 24px 48px -24px var(--shadow); }
 .viewer iframe { display: block; border: 0; transform-origin: 0 0; pointer-events: none; }
 @media (max-width: 600px) {
-  .viewer-bar { flex-wrap: wrap; padding: 0.5rem; }
-  .viewer-title { order: -2; flex-basis: calc(100% - 3.5rem); }
-  .viewer-bar .icon { order: -1; }
+  .viewer-bar { flex-wrap: wrap; padding: 0.5rem 1rem; gap: 0.5rem 1rem; }
+  .viewer-bar .back { order: -3; }
+  .viewer-title { order: -2; flex: 1 1 calc(100% - 8rem); }
   .viewer-bar .btn:not(.icon) { flex: 1; }
   .viewer-zoom { flex: 1; }
   .viewer-zoom > .btn:not(.icon) { flex: 1; min-width: 0; }

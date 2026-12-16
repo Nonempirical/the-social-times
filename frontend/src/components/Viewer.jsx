@@ -148,6 +148,7 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
         }
       }}>
       <div className="viewer-bar">
+        <button className="back" onClick={onClose}><span aria-hidden>←</span> {t('Back')}</button>
         <span className="strong viewer-title">{title}</span>
         <div className="viewer-zoom" role="group" aria-label={t('Zoom')}>
           <button className="btn icon" onClick={() => zoomBy(1 / 1.25)} disabled={!doc || zoom <= 1} aria-label={t('Zoom out')} title={t('Zoom out')}>−</button>
@@ -157,7 +158,6 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
           <button className="btn icon" onClick={() => zoomBy(1.25)} disabled={!doc || zoom >= MAX_ZOOM} aria-label={t('Zoom in')} title={t('Zoom in')}>+</button>
         </div>
         <button className="btn accent" onClick={save} disabled={busy || !doc}>{busy ? t('Downloading…') : t('Download PDF')}</button>
-        <button className="btn icon" onClick={onClose} aria-label={t('Close')} title={t('Close')}>✕</button>
       </div>
       {(err || error) && <p className="error" role="alert">{err || error}</p>}
       <div className="viewer-stage" ref={stage}

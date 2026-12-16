@@ -185,7 +185,7 @@ def own_magazine(mag_id: int, u: dict) -> dict:
 
 
 def magazine_public(m: dict, full: bool = False) -> dict:
-    last = q1("SELECT * FROM issues WHERE magazine_id=? AND pdf_file IS NOT NULL ORDER BY id DESC LIMIT 1", (m["id"],))
+    last = q1("SELECT * FROM issues WHERE magazine_id=? AND pdf_file IS NOT NULL AND hidden_at IS NULL ORDER BY id DESC LIMIT 1", (m["id"],))
     out = {
         "id": m["id"], "title": m["title"], "interval": m["interval"], "page_limit": m["page_limit"],
         "orientation": m.get("orientation") or "portrait",
@@ -571,8 +571,18 @@ def create_issue(mag_id: int, u=Depends(current_user)):
 @app.get("/api/issues")
 def list_issues(u=Depends(current_user)):
     rows = q("SELECT i.* FROM issues i JOIN magazines m ON m.id=i.magazine_id WHERE m.user_id=?"
-             " AND i.pdf_file IS NOT NULL ORDER BY i.id DESC LIMIT 60", (u["id"],))
+             " AND i.pdf_file IS NOT NULL AND i.hidden_at IS NULL ORDER BY i.id DESC LIMIT 60", (u["id"],))
     return [issues.issue_public(i) for i in rows]
+
+
+@app.delete("/api/issues/{issue_id}")
+def delete_issue(issue_id: int, u=Depends(current_user)):
+    """Removes an issue from the participant's list. For the study it stays in the data (export), marked as removed."""
+    i = q1("SELECT i.id FROM issues i JOIN magazines m ON m.id=i.magazine_id WHERE i.id=? AND m.user_id=?", (issue_id, u["id"]))
+    if not i:
+        raise HTTPException(404, "Issue not found")
+    ex("UPDATE issues SET hidden_at=? WHERE id=?", (now_iso(), issue_id))
+    return {"ok": True}
 
 
 def _issue_file(issue_id: int, x_participant: str, field: str, request: Request | None = None):
