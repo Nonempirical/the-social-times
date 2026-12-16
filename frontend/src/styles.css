@@ -5,7 +5,7 @@
   --ink: #121820; --paper: #f4f1eb; --sheet: #fbfaf7; --soft: #ebe7df; --muted: #575c63;
   --rule: rgb(18 24 32 / 0.16); --line: rgb(18 24 32 / 0.55);
   --accent: #e3f57a; --accent-hover: #d6ec55; --glow: #eef7b8; --green: #2c4a3e; --green-ink: #f4f1eb;
-  --danger: #a8231b; --ok: #1f5f34; --focus: #2457e6;
+  --danger: #a8231b; --ok: #1f5f34;
   --sans: 'Inter Tight', 'Helvetica Neue', Arial, system-ui, sans-serif;
   --mono: 'DM Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
   --control: 2.75rem;
@@ -20,7 +20,10 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(2rem, 1.4rem + 2.4vw, 3.25rem); line-height: 1.05; font-weight: 500; letter-spacing: -0.025em; overflow-wrap: anywhere; }
 h2 { font-size: 1.5rem; line-height: 1.2; font-weight: 500; letter-spacing: -0.015em; }
 h3 { font-size: 1rem; font-weight: 500; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+:focus { outline: none; }
+/* keyboard focus: an ink ring; fields show focus with a darker, doubled border instead */
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+input:not([type='checkbox']):not([type='range']):focus-visible, textarea:focus-visible { outline: none; }
 ::selection { background: var(--accent); color: var(--ink); }
 
 /* frame */
@@ -103,7 +106,7 @@ h3 { font-size: 1rem; font-weight: 500; }
 .link:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 input, textarea { font: inherit; font-size: 1rem; width: 100%; min-height: var(--control); border: 1px solid var(--line); border-radius: 0; padding: 0.5rem 0.875rem; background: var(--sheet); color: var(--ink); transition: border-color 0.15s; }
 input:hover, textarea:hover { border-color: var(--ink); }
-input:focus, textarea:focus { border-color: var(--ink); }
+input:not([type='checkbox']):not([type='range']):focus, textarea:focus { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 textarea { resize: vertical; display: block; line-height: 1.55; padding: 0.75rem 0.875rem; }
 ::placeholder { color: #6b7077; opacity: 1; }
 input[type='checkbox'] { width: 1.125rem; height: 1.125rem; min-height: 0; flex: none; accent-color: var(--ink); margin: 0; }
