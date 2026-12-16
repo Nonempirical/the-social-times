@@ -83,6 +83,7 @@ const TEXTS = {
   'These only change your printed magazine, not this website.': ['Det här ändrar bara din tryckta tidning, inte webbplatsen.', 'Das ändert nur dein gedrucktes Magazin, nicht diese Website.'],
   'Text size: {n}%': ['Textstorlek: {n} %', 'Textgröße: {n} %'],
   Typography: ['Typsnitt', 'Schriftart'],
+  'Text size': ['Textstorlek', 'Textgröße'],
   Profile: ['Profil', 'Profil'],
   Name: ['Namn', 'Name'],
   'Shown on your magazine': ['Visas på din tidning', 'Steht auf deinem Magazin'],

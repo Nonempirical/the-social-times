@@ -20,6 +20,8 @@ const WEIGHTS = [
   ['recency', 'How recent'],
 ]
 const MAX_POSTS = [0, 1, 2, 3, 4] // 0 = no limit
+const TEXT_SIZES = [80, 90, 100, 110, 120, 130, 140, 150, 160]
+const FONTS = ['Garamond', 'Times New Roman', 'Arial', 'Roboto', 'Atkinson Hyperlegible']
 // three levels (User Study II); stored on the server's 1-5 scale as 5, 3 and 1
 const LEVELS = [5, 3, 1]
 const RANK_LABELS = { 5: 'All posts', 3: 'Average amount', 1: 'Few posts' }
@@ -37,7 +39,8 @@ const STATUS = {
 export default function MagazineEdit() {
   const { id } = useParams()
   // User Study II: each version shows only its own controls (A prompt, B levels, C checkboxes)
-  const study = useUser().user?.study
+  const { user, setUser } = useUser()
+  const study = user?.study
   const full = !study
   const showPrompt = full || study.version === 'A'
   const showLevels = full || study.version === 'B'
@@ -61,7 +64,7 @@ export default function MagazineEdit() {
     const m = await api(`/magazines/${id}`)
     setMag(m)
     if (resetForm || !saved.current) {
-      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs }
+      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs, text_size: user.text_size, font: user.font }
       saved.current = JSON.stringify(f)
       setForm(f)
     }
@@ -104,7 +107,13 @@ export default function MagazineEdit() {
     try {
       const m = await api(`/magazines/${id}`, { method: 'PUT', body: form })
       setMag(m)
-      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs }
+      // legibility belongs to the participant (all their magazines), the rest to this magazine
+      let u = user
+      if (form.text_size !== user.text_size || form.font !== user.font) {
+        u = await api('/me', { method: 'PUT', body: { text_size: form.text_size, font: form.font } })
+        setUser(u)
+      }
+      const f = { title: m.title, interval: m.interval, page_limit: m.page_limit, orientation: m.orientation, prefs: m.prefs, text_size: u.text_size, font: u.font }
       saved.current = JSON.stringify(f)
       setForm(f)
       setPreviewKey((k) => k + 1)
@@ -339,6 +348,18 @@ export default function MagazineEdit() {
                 <label htmlFor="m-orient">{t('Page format')}</label>
                 <Select id="m-orient" value={form.orientation} onChange={(v) => setForm({ ...form, orientation: v })}
                   options={[['portrait', t('A4 upright')], ['landscape', t('A4 landscape')]]} />
+              </div>
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="m-size">{t('Text size')}</label>
+                <Select id="m-size" value={form.text_size} onChange={(v) => setForm({ ...form, text_size: v })}
+                  options={TEXT_SIZES.map((n) => [n, `${n} %`])} />
+              </div>
+              <div className="field">
+                <label htmlFor="m-font">{t('Typography')}</label>
+                <Select id="m-font" value={form.font} onChange={(v) => setForm({ ...form, font: v })}
+                  options={FONTS.map((f) => [f, f])} />
               </div>
             </div>
           </section>
