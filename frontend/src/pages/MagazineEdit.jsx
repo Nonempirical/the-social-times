@@ -241,11 +241,13 @@ export default function MagazineEdit() {
   }
 
   const p = form.prefs
-  const toggles = (items, values, onChange) => (
-    <div className="checks">
+  // a choice whose key joins several topics with + sets all of them
+  const toggles = (items, values, onChange, list = false) => (
+    <div className={`checks${list ? ' list' : ''}`}>
       {items.map(([k, label]) => (
         <label key={k} className="check">
-          <input type="checkbox" checked={!!values[k]} onChange={(e) => onChange({ ...values, [k]: e.target.checked })} />
+          <input type="checkbox" checked={k.split('+').every((x) => values[x])}
+            onChange={(e) => onChange({ ...values, ...Object.fromEntries(k.split('+').map((x) => [x, e.target.checked])) })} />
           {t(label)}
         </label>
       ))}
@@ -437,7 +439,7 @@ export default function MagazineEdit() {
             </fieldset>}
             {showChecks && <fieldset>
               <legend>{t('Most important to me')}</legend>
-              {toggles(IMPORTANCE, p.importance, (v) => setPrefs({ importance: v }))}
+              {toggles(IMPORTANCE, p.importance, (v) => setPrefs({ importance: v }), true)}
             </fieldset>}
             {showPrompt && <div className="field">
               <label htmlFor="m-prompt">{t('In your own words')}</label>

@@ -7,8 +7,7 @@ participant's weights (their personal "model", stored as JSON in magazines.prefs
   engagement    percentile of (likes + 3*comments) within that creator's own posts,
                 so small family accounts are not drowned out by celebrities
   recency       exp decay with the post's age (RECENCY_DAYS)
-  importance    max of the importance filters the participant ticked
-                (high engagement, or one of the topics in topics.py)
+  importance    1 when the post has a topic the participant ticked (topics in topics.py)
   relevance     Claude's 0..1 match against the free-text description
 
 Hard filters: types of content that are switched off, and posts the description
@@ -27,7 +26,7 @@ INTERVAL_DAYS = {"day": 1, "week": 7, "month": 30}
 
 DEFAULT_PREFS = {
     "content_types": {"photos": True, "videos": True, "text_posts": True, "shared": False, "sponsored": False},
-    "importance": {"high_engagement": True} | {k: k == "life_events" for k in TOPICS},
+    "importance": {k: k == "life_events" for k in TOPICS},
     "prompt": "",
     "weights": {"creator_rank": 1.0, "engagement": 0.5, "recency": 0.4, "importance": 0.8, "relevance": 1.2},
 }
@@ -119,7 +118,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
     rel = llm.relevance(prefs["prompt"], in_window, owner=mag["id"])
 
     ct_global = prefs["content_types"]
-    imp = prefs["importance"]
+    imp = {k: bool(v) for k, v in prefs["importance"].items() if k in TOPICS}  # old saved keys (high_engagement) are ignored
     w = {k: max(0.0, float(prefs["weights"].get(k, 0))) for k in COMPONENTS}
     has_imp = any(imp.values())
     if not has_imp:
@@ -139,8 +138,7 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
             "creator_rank": priority[p["username"]],
             "engagement": eng,
             "recency": math.exp(-age_days / config.RECENCY_DAYS),  # gentle: older posts stay in the running
-            "importance": max([eng if imp.get("high_engagement") else 0,
-                               1 if matched else 0]),
+            "importance": 1.0 if matched else 0.0,  # engagement counts once, in its own component
             "relevance": rel[p["shortcode"]]["score"],
         }
         score = sum(w[k] * comp[k] for k in COMPONENTS) / wsum

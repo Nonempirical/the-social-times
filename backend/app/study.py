@@ -19,11 +19,11 @@ SEQUENCES = ["ABC", "ACB", "BAC", "BCA", "CAB", "CBA"]
 NAMES = {"A": "Prompt", "B": "Ranking", "C": "Checkboxes"}
 _NUM = re.compile(r"^P(\d+)")
 
-# starting state: only "Photos" and "High engagement" ticked, the prompt empty. Versions A and B print
+# starting state: only "Photos" ticked, no topics, the prompt empty. Versions A and B print
 # with these too (their checkboxes are hidden), so all three versions start from the same magazine.
 START_PREFS = {
     "content_types": dict(DEFAULT_PREFS["content_types"]) | {"photos": True, "text_posts": False, "shared": False, "sponsored": False},
-    "importance": {"high_engagement": True} | {k: False for k in TOPICS},
+    "importance": {k: False for k in TOPICS},
     "prompt": "",
     "weights": dict(DEFAULT_PREFS["weights"]),
 }

@@ -5,15 +5,12 @@ export const CONTENT = [
   ['shared', 'Shared images & memes'],
   ['sponsored', 'Sponsored posts & ads'],
 ]
+// "Most important to me": one choice can cover several of the AI's topics (topics.py), joined with +.
 export const IMPORTANCE = [
-  ['life_events', 'Life events (births, weddings, birthdays)'],
+  ['life_events', 'Life events'],
   ['everyday', 'Everyday moments'],
   ['holiday_updates', 'Travel & holidays'],
-  ['news', 'News & current events'],
-  ['local', 'Local & community news'],
-  ['events', 'Upcoming events & announcements'],
-  ['hobbies', 'Hobbies & creative work'],
-  ['sports', 'Sports'],
+  ['news+local+events', 'News & events'],
+  ['hobbies+sports', 'Hobbies & sports'],
   ['tips', 'Tips & how-tos'],
-  ['high_engagement', 'High engagement'],
 ]
