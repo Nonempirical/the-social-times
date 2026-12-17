@@ -321,6 +321,10 @@ dd { margin: 0; }
 .viewer-bar .back { background: none; border: 0; padding: 0 1rem 0 0; margin-right: 0.5rem; border-right: 1px solid var(--rule); cursor: pointer; color: var(--muted); }
 .viewer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 0.9375rem var(--mono); }
 .viewer > .error { margin: 0.5rem 1rem; }
+.viewer-close.btn { background: #fde3e0; color: var(--danger); border-color: var(--danger); }
+.viewer-close.btn:hover:not(:disabled) { background: #f8c7c1; color: var(--danger); }
+:root[data-theme='dark'] .viewer-close.btn { background: #48201d; color: #ffaaa1; border-color: #ff8a80; }
+:root[data-theme='dark'] .viewer-close.btn:hover:not(:disabled) { background: #63302b; color: #ffd5d1; }
 .viewer-stage { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 1.5rem; }
 .viewer-stage > * { margin: auto; flex: none; }
 .viewer-zoom { display: flex; }
