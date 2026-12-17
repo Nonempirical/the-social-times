@@ -241,6 +241,8 @@ dd { margin: 0; }
 .viewer[open] { display: flex; flex-direction: column; }
 .viewer-bar, .viewer-nav { flex: none; display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.5rem 1rem; background: var(--paper); }
 .viewer-bar { border-bottom: 1px solid var(--ink); }
+.viewer-exit { background: #f7d8d5; border-color: #cf7770; }
+.viewer-exit:hover:not(:disabled) { background: #efc1bc; }
 .viewer-nav { border-top: 1px solid var(--ink); gap: 1rem; }
 .viewer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer > .error { margin: 0.5rem 1rem; }

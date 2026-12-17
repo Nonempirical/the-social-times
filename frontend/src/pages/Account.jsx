@@ -12,8 +12,6 @@ const FONTS = ['Garamond', 'Times New Roman', 'Arial', 'Roboto', 'Atkinson Hyper
 
 export default function Account() {
   const { user, setUser, logout } = useUser()
-  const [name, setName] = useState(user.name)
-  const [email, setEmail] = useState(user.email)
   const [size, setSize] = useState(user.text_size)
   const [font, setFont] = useState(user.font)
   const [msg, setMsg] = useState('')
@@ -55,10 +53,8 @@ export default function Account() {
     }
   }
 
-  const dirty = name !== user.name || email !== user.email || size !== user.text_size || font !== user.font
+  const dirty = size !== user.text_size || font !== user.font
   const undo = () => {
-    setName(user.name)
-    setEmail(user.email)
     setSize(user.text_size)
     setFont(user.font)
   }
@@ -86,20 +82,9 @@ export default function Account() {
               <Select id="acc-font" value={font} onChange={setFont} options={FONTS.map((f) => [f, f])} />
             </div>
           </section>
-          <section className="card">
-            <h2>{t('Profile')}</h2>
-            <div className="field">
-              <label htmlFor="acc-name">{t('Name')}</label>
-              <input id="acc-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Shown on your magazine')} />
-            </div>
-            <div className="field">
-              <label htmlFor="acc-email">{t('Email (optional)')}</label>
-              <input id="acc-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <div className="row-between">
-              <span className="muted">{t('Logged in as {code}', { code: user.code })}</span>
-              <button className="btn" onClick={logout}>{t('Log out')}</button>
-            </div>
+          <section className="card row-between">
+            <span className="muted">{t('Logged in as {code}', { code: user.code })}</span>
+            <button className="btn" onClick={logout}>{t('Log out')}</button>
           </section>
           {user.test && (
             <section className="card">
@@ -117,7 +102,7 @@ export default function Account() {
         </div>
         <aside className="side">{magId && <PagePreview magId={magId} settings={{ text_size: size, font }} />}</aside>
       </div>
-      <SaveBar dirty={dirty} msg={msg} onUndo={undo} onSave={() => save({ name, email, text_size: size, font })} />
+      <SaveBar dirty={dirty} msg={msg} onUndo={undo} onSave={() => save({ text_size: size, font })} />
     </div>
   )
 }

@@ -278,7 +278,7 @@ REL_SCHEMA = {
 
 
 def prompt_hash(prompt: str) -> str:
-    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|2|{prompt.strip()}".encode()).hexdigest()[:16]
+    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|3|{prompt.strip()}".encode()).hexdigest()[:16]
 
 
 def _rel_prompt(prompt: str, batch: list[dict], labels: dict[str, dict], max_caption: int | None = None) -> str:
@@ -295,7 +295,9 @@ def _rel_prompt(prompt: str, batch: list[dict], labels: dict[str, dict], max_cap
         f"<reader_description>\n{prompt}\n</reader_description>\n\n"
         "Score how much the reader would want each post below in print, from 0 (they asked not to see "
         "this kind of content) through 0.5 (neutral, nothing in the description applies) to 1 (exactly "
-        "what they asked for). Posts may be in another language than the description. Give a reason of at most "
+        "what they asked for). Interpret the reader's own words semantically, including specific interests "
+        "that do not match any predefined topic label; those labels are not a limit on what can be relevant. "
+        "Posts may be in another language than the description. Give a reason of at most "
         "12 words, addressed to the reader, in the language of their description "
         "(e.g. \"family news you asked for\").\n\nPosts (JSON lines):\n" + "\n".join(lines)
     )

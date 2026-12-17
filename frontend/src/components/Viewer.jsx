@@ -157,7 +157,7 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
           <button className="btn icon" onClick={() => zoomBy(1.25)} disabled={!doc || zoom >= MAX_ZOOM} aria-label={t('Zoom in')} title={t('Zoom in')}>+</button>
         </div>
         <button className="btn accent" onClick={save} disabled={busy || !doc}>{busy ? t('Downloading…') : t('Download PDF')}</button>
-        <button className="btn icon" onClick={onClose} aria-label={t('Close')} title={t('Close')}>✕</button>
+        <button className="btn icon viewer-exit" onClick={onClose} aria-label={t('Close')} title={t('Close')}>✕</button>
       </div>
       {(err || error) && <p className="error" role="alert">{err || error}</p>}
       <div className="viewer-stage" ref={stage}
