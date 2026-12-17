@@ -55,14 +55,32 @@ Serverless platforms such as Vercel don't offer these. Railway, Render, Fly.io o
    Railway finds `railway.json` and builds the `Dockerfile`.
 2. In the service: *Settings → Volumes → Add volume*, mount path `/data`. Without a volume every
    deploy starts with an empty database.
-3. *Variables*: add at least `SCRAPER_MODE=apify`, `APIFY_TOKEN`, `PARTICIPANT_CODES`, `ADMIN_KEY`,
-   and `GROQ_API_KEY` or `ANTHROPIC_API_KEY`. The rest of `.env.example` is optional.
+3. *Variables*: add at least `SCRAPER_MODE=apify`, `APIFY_TOKEN`, `ADMIN_KEY`, `ANTHROPIC_API_KEY`
+   (labelling and version A) and `OPENAI_API_KEY` (embeddings). The study codes P01–P24 work without
+   `PARTICIPANT_CODES`. The rest of `.env.example` is optional; the AI models have defaults
+   (`LABEL_MODEL=claude-opus-5-5`, `PROMPT_MODEL=claude-haiku-5-5`, `EMBED_MODEL=text-embedding-3-large`).
 4. *Settings → Networking → Generate domain* (or add your own). HTTPS is included.
 
 The health check is `/api/status`. Every push to the connected branch deploys again; the data in
 the volume stays. The app makes a database copy every night in `/data/backups` (the last 7 are
 kept); download the newest with
 `curl -H "X-Admin-Key: …" https://your-app/api/admin/backup -o backup.db`.
+
+**Labelling the post pool once (after the keys are in)**
+
+```bash
+# 1. a sample of 30 posts spread over the creators; check the labels it returns once it has finished
+curl -X POST -H "X-Admin-Key: …" "https://your-app/api/admin/label?trial=30"
+curl -H "X-Admin-Key: …" https://your-app/api/admin/label        # progress, then the labels
+# 2. every post in the pool that LABEL_MODEL hasn't labelled yet (about 480 for 16 creators)
+curl -X POST -H "X-Admin-Key: …" https://your-app/api/admin/label
+```
+
+Labelling goes through Claude's Message Batches API at half price; most batches finish within an hour
+(at most 24). The server imports the result by itself (it checks every minute, also after a restart) and
+embeds the labelled posts again with OpenAI. `POST /api/admin/embed` embeds any post still missing a
+vector at once. Posts already labelled by `LABEL_MODEL` are skipped, so running it again only sends new
+or failed posts.
 
 **Docker on your own server**
 
@@ -142,41 +160,52 @@ Add the creators a few hours before the session, so everything has loaded when p
   The answer is read leniently (`username`, `full_name`/`fullName`, `is_private`/`isPrivate`).
 * In demo mode the list is made up, so the flow can be tried offline.
 
-### Understanding posts (`backend/app/llm.py`, `chat.py`)
-* Provider: OpenAI if `OPENAI_API_KEY` is set, else Groq, else Claude (`LLM_PROVIDER` forces one).
-  OpenAI and Groq share `chat.py` (both use the chat-completions API with a strict JSON schema);
-  scoring runs in the background and the preview shows how many posts are left.
-  OpenAI's model is `OPENAI_MODEL` (default `gpt-5-mini`, reasoning effort `low`).
-* **Labels (once per post, shared):** the AI returns the kind of post (photo, text, shared),
-  whether it is sponsored, which topics apply (`backend/app/topics.py`) and a short description.
-* **Relevance (per participant description, cached by its hash):** a text-only request scores
-  every candidate 0–1 against the free-text "Description of filter" and gives a short reason.
-  0 means "you asked not to see this", 0.5 neutral, 1 exactly what was asked for.
-* Model is `LLM_MODEL` (default `claude-opus-5-5`, effort `low`). For a cheaper pilot you can
-  set it to `claude-haiku-5-5`. Every failure (no key, API error, refusal) falls back to
-  keyword heuristics, so an issue is always produced.
+### Understanding posts (`backend/app/llm.py`, `labelling.py`, `embed.py`, `chat.py`)
+* **Claude** (`ANTHROPIC_API_KEY`) does the reading. Without it the provider is OpenAI chat, then Groq
+  (`LLM_PROVIDER` forces one; both share `chat.py`), and without any key keywords take over.
+* **Labels (once per post, shared):** `LABEL_MODEL` (default `claude-opus-5-5`, effort `medium`;
+  `claude-sonnet-5-5` is the cheaper alternative) looks at the picture (always; a carousel's first
+  picture, the one stored, at most `LABEL_IMAGE_PX` 1024 px) and the caption, and returns the kind of
+  post (photo, text, shared), whether it is sponsored, which topics apply (`backend/app/topics.py`) and a
+  short description. The pool is labelled in one Message Batch (`POST /api/admin/label`, above); a few
+  new posts from the daily refresh are labelled at once. `post_labels.label_model` records the model.
+* **Version A:** `PROMPT_MODEL` (default `claude-haiku-5-5`, effort `low`) reads the description and
+  then the best `RERANK_TOP` posts (below).
+* **Embeddings:** OpenAI `text-embedding-3-large` at 1024 dimensions (`OPENAI_API_KEY`), or Gemini
+  (`GEMINI_API_KEY`) without it. Vectors are stored per model, so a switch embeds every post again.
+* Every failure (no key, API error, refusal) falls back to keyword heuristics, so an issue is always
+  produced. Which source scored a post is shown and logged with each issue: `relevance_source` (e.g.
+  `fast-llm:claude-haiku-5-5+vec:text-embedding-3-large`, or `llm:claude-haiku-5-5` once Claude read the
+  post itself) and `label_source` (e.g. `llm:claude-opus-5-5`, or `heuristic`).
 
 ### Ranking: each participant's "model" (`backend/app/ranking.py`)
-A transparent weighted mean of five components (all 0–1), with weights the participant can
-change under "What matters most… (advanced)":
+A transparent weighted **sum** of five components (all 0–1). Outside the study the weights can be
+changed under "What matters most… (advanced)"; in the study they are fixed (creator level 0.6,
+engagement 0.5, recency 0.4, importance 0.2, relevance 1.2).
 
 | component | meaning |
 |---|---|
-| creator level | the level the participant drags each creator into: 5 always, 4 often, 3 normal, 2 sometimes, 1 rarely (0.9, 0.7, 0.5, 0.3, 0.1); creators in the same level are equal |
-| relevance | Claude's score against the participant's own words |
+| creator level | the level the participant drags each creator into: All posts 0.9, Average amount 0.5, Few posts 0.1 (outside the study also 0.7 and 0.3); creators in the same level are equal |
+| relevance | the AI's score against the participant's own words (0.5 = nothing in it applies) |
 | importance | 1 when the post has a ticked topic ("Most important to me": life events, travel & holidays, hobbies & DIY, tips & how-tos, everyday moments, news, upcoming events, sports) |
 | engagement | percentile of likes + 3×comments *within that creator's own posts*, so a grandchild with 30 likes competes fairly with a celebrity |
-| recency | exponential decay over the issue window |
+| recency | exponential decay with the post's age |
 
+Each component counts from its neutral value (creator level from Average, relevance from 0.5,
+importance from nothing ticked), so an untouched control, or one of another study version, adds
+exactly 0: every version starts from the same magazine, ordered by engagement and recency. Nothing is
+divided by the total weight, so a control's effect doesn't shrink when others are on.
+
+Selection: every "All posts" creator is guaranteed its best post and a "Few posts" creator gets at most
+one post per issue (version B); every ticked topic is guaranteed its best matching post (version C).
 Hard filters: content types switched off (globally or per creator), and posts the description
-clearly excludes (relevance < 0.15). Each further post from the same creator is multiplied by
-0.8, so one account can't fill the issue, and a participant can cap any creator at 1–4 posts per
-issue ("Max" on the creator's card). New creators join at the bottom of level 3 (normal). If the window (day/week/month) has too few posts it is
-widened up to 3×. The full preference JSON is stored in `magazines.prefs`; the editor shows the
-score breakdown and the reason for every post, including the ones left out.
+clearly excludes (relevance < 0.15). Each further post from the same creator scores 0.15 lower
+(`DIVERSITY_STEP`), so one account can't fill the issue, and outside the study a participant can cap any
+creator at 1–4 posts per issue ("Max" on the creator's card). The full preference JSON is stored in
+`magazines.prefs`; the editor shows the score breakdown and the reason for every post, including the ones left out.
 
-Content types: photos, videos & reels (printed as a still), text-only posts, shared images & memes,
-and sponsored posts. The last two are off by default.
+Content types: photos (videos & reels go with photos and are printed as a still), text-only posts,
+shared images & memes, and sponsored posts. The study starts with only Photos ticked.
 
 ### PDF (`backend/app/pdf.py`)
 Slot-based layout so the page limit always holds: page 1 = masthead + top story + 4 posts,
@@ -191,9 +220,14 @@ thumbnail of page 1 for the dashboard.
 
 ## For the study
 
-* `PARTICIPANT_CODES=P01,P02,…` restricts who can log in. It is required with real Instagram data
-  (`ALLOW_OPEN_LOGIN=true` overrides this for a private test). Prefer codes that are hard to
-  guess; after 30 wrong codes from one address in 15 minutes, logins from it wait 15 minutes.
+* `STUDY_CODES` (default `P01`–`P24`) are the User Study II participants. They can always log in and get
+  their version order from the number: P01, P07, P13, P19 ABC; P02, P08, P14, P20 ACB; P03, P09, P15, P21 BAC;
+  P04, P10, P16, P22 BCA; P05, P11, P17, P23 CAB; P06, P12, P18, P24 CBA (`backend/tests/test_study_codes.py`
+  checks all 24: `cd backend && .venv/bin/python -m unittest discover tests`).
+* `PARTICIPANT_CODES=…` adds further codes. With real Instagram data only `PARTICIPANT_CODES`, `STUDY_CODES`
+  and `TEST_CODES` can log in (`ALLOW_OPEN_LOGIN=true` lifts this for a private test); in demo mode any code
+  works unless `PARTICIPANT_CODES` is set. After 30 wrong codes from one address in 15 minutes, logins from
+  it wait 15 minutes.
 * `TEST_CODES=TEST1,…,TEST10` (the default) are test accounts for trying the flow back to back: logging in with
   one deletes everything it had (magazines, creators, issues and their files) and starts with an empty
   magazine; Settings also has a "Clear test account" button. They work even with `PARTICIPANT_CODES`.
@@ -248,8 +282,10 @@ Each participant goes through three personalisation versions, each showing only 
 sequence ((*n* − 1) mod 6) + 1 of ABC, ACB, BAC, BCA, CAB, CBA. Test accounts and other codes get A, B, C.
 
 The bar under the header shows "Version *x* of 3" and the order. **Next version →** (and **← Previous**)
-clears the preferences (prompt, levels, per-creator limits, checkboxes) in all of the participant's
-magazines; the creators stay. The ranking ignores the controls of the versions not in use.
+moves on without a question: every version keeps its own settings (prompt, levels, checkboxes) and
+starts from the same defaults the first time, because the ranking ignores the controls of the versions
+not in use. On every move the settings of the version left are saved in `study_log`, which
+`/api/admin/export` includes per participant. The creators are shared by all three versions.
 
 Focusing "Add a creator" lists the study's creators (`STUDY_CREATORS`, comma-separated, to change them);
 typing filters the list.
@@ -258,11 +294,12 @@ typing filters the list.
 
 One AI call turns the description into preferences: topics to boost or drop, ads and kinds of post to
 leave out, and themes with the words that point to them in English, Swedish and German. Every post is then
-scored at once from its cached labels, those words and, with `GEMINI_API_KEY`, the closeness of the post
-to each theme (Gemini `gemini-embedding-001` vectors, 768 numbers stored as float16, 1.5 KB a post), so the
-preview updates instantly. Posts are embedded when they are labelled; a background job catches up on the
-rest at 80 a minute, inside the free tier's 100 a minute. If Gemini is missing, errors or rate-limits,
-words and labels carry on alone. The best
+scored at once from its cached labels, those words and the closeness of the post to each theme
+(embeddings, stored as float16), so the preview updates instantly. Closeness counts from the pool's
+median for each theme: with Gemini 0.02 above it counts 0 and 0.08 above it counts 1; other models use
+the same rule in units of the pool's spread (1.1 and 4.3 standard deviations). Posts are embedded when
+they are labelled; a background job catches up on the rest at 80 a minute. If the embeddings are missing,
+error or rate-limit, words and labels carry on alone. The best
 `RERANK_TOP` (20) posts are read by the AI in the background, with the picture when there is hardly any
 caption, and the preview refines itself. Without an AI key, keywords read the description.
 

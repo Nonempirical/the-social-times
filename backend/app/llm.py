@@ -1,4 +1,6 @@
-"""AI post understanding (OpenAI, Groq or Claude), with keyword heuristics as a fallback.
+"""AI post understanding (Claude; OpenAI or Groq chat models without a Claude key), with keyword heuristics
+as a fallback. Labelling uses LABEL_MODEL (the whole pool at once in a Message Batch: labelling.py),
+version A uses PROMPT_MODEL.
 
 1. label_posts(): once per post, shared by every participant (cached in
    post_labels). Looks at image + caption and returns the content kind
@@ -39,18 +41,45 @@ def client():
     return _client
 
 
-def _call(content: list, schema: dict, max_tokens: int = 8000) -> dict | None:
-    """One structured-output request. Returns parsed JSON or None on failure."""
+def has_fallbacks(model: str) -> bool:
+    """Server-side refusal fallbacks exist for the large current models, not for Haiku."""
+    return model.startswith(("claude-opus-5", "claude-sonnet-5-5", "claude-fable-5", "claude-mythos-5"))
+
+
+def _params(content: list, schema: dict, max_tokens: int, model: str, effort: str) -> dict:
+    """One structured-output request; the same for a direct call and for a Message Batch."""
+    return dict(model=model, max_tokens=max_tokens, messages=[{"role": "user", "content": content}],
+                output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}})
+
+
+def parse_answer(msg) -> dict | None:
+    """The JSON of a Claude answer, or None (refused, cut off or unreadable)."""
+    if msg.stop_reason == "refusal":
+        log.warning("Claude declined the request; using heuristics")
+        return None
+    if msg.stop_reason == "max_tokens":
+        log.warning("Claude's answer was cut off (max_tokens)")
+        return None
+    text = next((b.text for b in msg.content if b.type == "text"), None)
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def _call(content: list, schema: dict, max_tokens: int = 8000, model: str | None = None,
+          effort: str | None = None) -> dict | None:
+    """One structured-output request to Claude. Returns parsed JSON or None on failure."""
+    model = model or config.PROMPT_MODEL
+    return _send(_params(content, schema, max_tokens, model, effort or config.PROMPT_EFFORT))
+
+
+def _send(kwargs: dict) -> dict | None:
     import anthropic
 
-    kwargs = dict(
-        model=config.LLM_MODEL,
-        max_tokens=max_tokens,
-        messages=[{"role": "user", "content": content}],
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
-    )
+    model = kwargs["model"]
     try:
-        if config.LLM_FALLBACKS:
+        if config.LLM_FALLBACKS and has_fallbacks(model):
             try:
                 resp = client().beta.messages.create(
                     betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs
@@ -69,16 +98,12 @@ def _call(content: list, schema: dict, max_tokens: int = 8000) -> dict | None:
     except anthropic.APIConnectionError as e:
         log.warning("Claude connection error: %s", e)
         return None
-    if resp.stop_reason == "refusal":
-        log.warning("Claude declined the request; using heuristics")
-        return None
-    text = next((b.text for b in resp.content if b.type == "text"), None)
-    if not text:
-        return None
-    try:
-        return json.loads(text)
-    except ValueError:
-        return None
+    return parse_answer(resp)
+
+
+def ai_name() -> str:
+    """Which model reads descriptions and posts in version A, for the logs (relevance_source)."""
+    return config.PROMPT_MODEL if config.LLM_PROVIDER == "anthropic" else config.CHAT_MODEL
 
 
 # --------------------------------------------------------------------------
@@ -181,10 +206,13 @@ For every post above (identified by its id) return:
 Return one entry per post id."""
 
 
-def _img_block(path) -> dict | None:
+LABEL_ONE_SCHEMA = LABEL_SCHEMA["properties"]["posts"]["items"]
+
+
+def _img_block(path, px: int = 512) -> dict | None:
     try:
         img = Image.open(path).convert("RGB")
-        img.thumbnail((512, 512))
+        img.thumbnail((px, px))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=80)
         return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
@@ -224,6 +252,44 @@ def _chat_labels(posts: list[dict]) -> dict[str, tuple[dict, str]]:
     return out
 
 
+def label_request(p: dict) -> dict:
+    """Claude labels one post from its picture (always sent when there is one; a carousel's first picture,
+    which is the one stored) and its caption. Used directly and in the Message Batch (labelling.py)."""
+    content = [{"type": "text", "text": f"--- Post id: {p['shortcode']} (by @{p['username']})\n"
+                                        f"Caption: {(p['caption'] or '(no caption)')[:2000]}"}]
+    blk = _img_block(config.MEDIA_DIR / p["image_file"], config.LABEL_IMAGE_PX) if p.get("image_file") else None
+    if blk:
+        content.append(blk)
+    else:
+        content.append({"type": "text", "text": "(The picture could not be loaded; label from the caption"
+                                                + (f" and this description: {p['accessibility']}" if p.get("accessibility") else "") + ".)"})
+    content.append({"type": "text", "text": LABEL_INSTRUCTIONS.replace("For every post above (identified by its id) return:",
+                                                                       "For the post above return:").replace(
+        "\nReturn one entry per post id.", "\nid: the post id.")})
+    return _params(content, LABEL_ONE_SCHEMA, 6000, config.LABEL_MODEL, config.LABEL_EFFORT)
+
+
+def clean_label(x: dict) -> dict:
+    return {"kind": x["kind"] if x.get("kind") in ("text", "shared") else "photo", "sponsored": x.get("sponsored") is True,
+            "topics": [t for t in x.get("topics") or [] if t in TOPICS], "description": str(x.get("description") or "")[:200]}
+
+
+def store_labels(results: dict[str, tuple[dict, str]], model: str | None = None) -> None:
+    """Saves labels; vectors and description scores made from the old label are dropped and made again."""
+    with tx() as c:
+        for sc, (lab, src) in results.items():
+            c.execute(
+                "INSERT OR REPLACE INTO post_labels(shortcode, kind, sponsored, topics, description, source,"
+                " labelled_at, label_model) VALUES (?,?,?,?,?,?,?,?)",
+                (sc, lab["kind"], int(lab["sponsored"]), json.dumps(lab["topics"]), lab.get("description", ""), src,
+                 now_iso(), model if src == "llm" else None),
+            )
+            c.execute("DELETE FROM post_vectors WHERE shortcode=?", (sc,))  # made again from the new description
+            c.execute("DELETE FROM relevance WHERE shortcode=?", (sc,))
+    from . import embed
+    embed.embed_shortcodes(list(results))
+
+
 def label_posts(shortcodes: list[str]):
     if not shortcodes:
         return
@@ -232,34 +298,18 @@ def label_posts(shortcodes: list[str]):
     results: dict[str, tuple[dict, str]] = {}
     if config.USE_CHAT_API:
         results = _chat_labels(posts)
-    elif config.LLM_ENABLED:
-        for i in range(0, len(posts), 8):
-            batch = posts[i:i + 8]
-            content = []
-            for p in batch:
-                content.append({"type": "text", "text": f"--- Post id: {p['shortcode']} (by @{p['username']})\n"
-                                                        f"Caption: {p['caption'] or '(no caption)'}"})
-                if p["image_file"]:
-                    blk = _img_block(config.MEDIA_DIR / p["image_file"])
-                    if blk:
-                        content.append(blk)
-            content.append({"type": "text", "text": LABEL_INSTRUCTIONS})
-            data = _call(content, LABEL_SCHEMA)
-            for item in (data or {}).get("posts", []):
-                results[item["id"]] = (item, "llm")
+    elif config.LLM_ENABLED and len(posts) > config.LABEL_LIVE_MAX:
+        # a whole new creator, or a first fetch: keywords for now, the Message Batch (labelling.py) at half price later
+        log.info("%d posts to label: keywords for now; label them with POST /api/admin/label", len(posts))
+    elif config.LLM_ENABLED:  # Claude: a few new posts, one per request, with the picture
+        for p in posts:
+            data = _send(label_request(p))
+            if data:
+                results[p["shortcode"]] = (clean_label(data), "llm")
     for p in posts:
         if p["shortcode"] not in results:
             results[p["shortcode"]] = (heuristic_label(p), "heuristic")
-    with tx() as c:
-        for sc, (lab, src) in results.items():
-            c.execute(
-                "INSERT OR REPLACE INTO post_labels(shortcode, kind, sponsored, topics, description, source,"
-                " labelled_at) VALUES (?,?,?,?,?,?,?)",
-                (sc, lab["kind"], int(lab["sponsored"]), json.dumps(lab["topics"]), lab.get("description", ""), src, now_iso()),
-            )
-            c.execute("DELETE FROM post_vectors WHERE shortcode=?", (sc,))  # made again from the new description
-    from . import embed
-    embed.embed_shortcodes(list(results))
+    store_labels(results, config.LABEL_MODEL if config.LLM_PROVIDER == "anthropic" else config.CHAT_MODEL)
 
 
 # --------------------------------------------------------------------------
@@ -288,7 +338,8 @@ REL_SCHEMA = {
 
 
 def prompt_hash(prompt: str) -> str:
-    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|4|{prompt.strip()}".encode()).hexdigest()[:16]
+    # a new provider or model reads every description again
+    return hashlib.sha1(f"{config.LLM_ENABLED and config.LLM_PROVIDER}|{ai_name()}|4|{prompt.strip()}".encode()).hexdigest()[:16]
 
 
 def _rel_prompt(prompt: str, batch: list[dict], labels: dict[str, dict], max_caption: int | None = None) -> str:
@@ -313,7 +364,7 @@ def _rel_prompt(prompt: str, batch: list[dict], labels: dict[str, dict], max_cap
 
 def _scores(data: dict | None, batch: list[dict]) -> dict[str, dict]:
     ids = {p["shortcode"] for p in batch}
-    return {x["id"]: {"score": max(0.0, min(1.0, float(x["score"]))), "reason": x["reason"], "source": "llm"}
+    return {x["id"]: {"score": max(0.0, min(1.0, float(x["score"]))), "reason": x["reason"], "source": "llm:" + ai_name()}
             for x in (data or {}).get("scores", []) if x["id"] in ids}
 
 
@@ -391,7 +442,7 @@ def prompt_intent(prompt: str) -> tuple[dict, str]:
     if config.USE_CHAT_API:
         data = chat.call(_intent_prompt(prompt), INTENT_SCHEMA, 800)
     elif config.LLM_ENABLED:
-        data = _call([{"type": "text", "text": _intent_prompt(prompt)}], INTENT_SCHEMA, 1500)
+        data = _call([{"type": "text", "text": _intent_prompt(prompt)}], INTENT_SCHEMA, 6000)
     if data:
         intent = EMPTY_INTENT | {k: data.get(k, v) for k, v in EMPTY_INTENT.items()}
         intent["boost_topics"] = [t for t in intent["boost_topics"] if t in TOPICS]
@@ -401,10 +452,10 @@ def prompt_intent(prompt: str) -> tuple[dict, str]:
         intent["avoid_themes"] = [str(x)[:60] for x in intent["avoid_themes"]][:12]
         for k in ("keywords", "avoid_keywords"):
             intent[k] = sorted({str(x).strip().lower()[:30] for x in intent[k] if len(str(x).strip()) >= 3})[:60]
-        src = "llm"
+        src = "llm:" + ai_name()
     else:
         intent, src = heuristic_intent(prompt), "heuristic"
-    if src == "llm" or not config.LLM_ENABLED:  # keyword readings are retried once the AI is back
+    if src.startswith("llm") or not config.LLM_ENABLED:  # keyword readings are retried once the AI is back
         ex("INSERT OR REPLACE INTO prompt_intents(prompt_hash, intent, source) VALUES (?,?,?)", (h, json.dumps(intent), src))
     return intent, src
 
@@ -426,7 +477,13 @@ def _closeness(vecs: dict, theme_vecs, posts: list[dict]) -> dict[str, tuple[flo
         return {}
     import numpy as np
     sims = np.stack([vecs[sc] for sc in scs]) @ theme_vecs.T  # posts x themes
-    adj = np.clip((sims - np.median(sims, axis=0) - 0.02) / 0.06, 0, 1)
+    if config.EMBED_PROVIDER == "gemini":
+        adj = np.clip((sims - np.median(sims, axis=0) - 0.02) / 0.06, 0, 1)
+    else:
+        # other models spread their similarities differently: the same rule in units of the pool's spread
+        # (with Gemini, 0.02 and 0.08 above the median were about 1.1 and 4.3 standard deviations)
+        sd = np.maximum(sims.std(axis=0), 1e-6)
+        adj = np.clip((sims - np.median(sims, axis=0) - 1.1 * sd) / (3.2 * sd), 0, 1)
     best, idx = adj.max(axis=1), adj.argmax(axis=1)
     return {sc: (float(b), int(i)) for sc, b, i in zip(scs, best, idx)}
 
@@ -467,7 +524,7 @@ def _fast_scores(prompt: str, posts: list[dict]) -> dict[str, dict]:
         else:
             reason = "nothing in your description applies"
         out[p["shortcode"]] = {"score": score, "reason": reason, "excluded": excluded,
-                               "source": f"fast-{src}" + ("+vec" if p["shortcode"] in close_want or p["shortcode"] in close_avoid else "")}
+                               "source": f"fast-{src}" + (f"+vec:{config.EMBED_MODEL}" if p["shortcode"] in close_want or p["shortcode"] in close_avoid else "")}
     return out
 
 
@@ -499,7 +556,7 @@ def _rerank_batch(prompt: str, batch: list[dict]) -> dict[str, dict]:
         blk = _img_block(config.MEDIA_DIR / p["image_file"])
         if blk:
             content += [{"type": "text", "text": f"Picture of post {p['shortcode']}:"}, blk]
-    return _scores(_call(content, REL_SCHEMA, 3000), batch)
+    return _scores(_call(content, REL_SCHEMA, 12000), batch)
 
 
 # The rerank runs in the background and fills the cache; the preview shows the fast scores meanwhile.
@@ -534,7 +591,7 @@ def _rerank_in_background(owner, h: str, prompt: str, posts: list[dict]):
                     return
                 with tx() as c:
                     for sc, v in got.items():
-                        c.execute("INSERT OR REPLACE INTO relevance VALUES (?,?,?,?,?)", (sc, h, v["score"], v["reason"], "llm"))
+                        c.execute("INSERT OR REPLACE INTO relevance VALUES (?,?,?,?,?)", (sc, h, v["score"], v["reason"], v["source"]))
                 _bg[h] = max(0, _bg[h] - len(batch))
         except Exception:
             log.exception("background rerank failed")
@@ -564,7 +621,7 @@ def relevance(prompt: str, posts: list[dict], owner=None) -> dict[str, dict]:
     for sc, r in cached.items():
         o = out[sc]
         o["score"] = 0.4 * o["score"] + 0.6 * r["score"]
-        o["reason"], o["source"] = r["reason"] or o["reason"], "llm"
+        o["reason"], o["source"] = r["reason"] or o["reason"], r["source"] or "llm"
     missing = [p for p in top if p["shortcode"] not in cached]
     if missing:
         _rerank_in_background(owner, h, prompt, missing)

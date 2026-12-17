@@ -72,40 +72,60 @@ APIFY_FOLLOWING_INPUT = os.getenv("APIFY_FOLLOWING_INPUT", '{"usernames": ["{use
 FOLLOWING_LOOKUP = SCRAPER_MODE == "demo" or bool(APIFY_TOKEN and APIFY_FOLLOWING_ACTOR)
 
 # --- LLM ------------------------------------------------------------------
+# Claude (ANTHROPIC_API_KEY) labels the posts and reads the descriptions in version A; OpenAI
+# (OPENAI_API_KEY) makes the embeddings. Without a key, each part falls back (Groq, Gemini, keywords).
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-# Version A: post and description vectors from Google's Gemini API (free tier); without a key, word lists only
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001").strip()
-EMBED_DIM = int(_float("EMBED_DIM", 768))  # stored as float16: 1.5 KB a post
+# Claude models: labelling (picture + caption of every post, once) and version A (reading a description,
+# then reading its best RERANK_TOP posts)
+LABEL_MODEL = os.getenv("LABEL_MODEL", "claude-opus-5-5").strip()
+LABEL_EFFORT = os.getenv("LABEL_EFFORT", "medium").strip()  # low, medium, high
+LABEL_IMAGE_PX = int(_float("LABEL_IMAGE_PX", 1024))  # longest side of the picture sent for labelling
+# New posts from the daily refresh are labelled right away, one request each, when there are at most this
+# many at once; more (a first fetch) get keywords until the pool is labelled in a batch (POST /api/admin/label)
+LABEL_LIVE_MAX = int(_float("LABEL_LIVE_MAX", 12))
+PROMPT_MODEL = os.getenv("PROMPT_MODEL", "claude-haiku-5-5").strip()
+PROMPT_EFFORT = os.getenv("PROMPT_EFFORT", "low").strip()
+LLM_FALLBACKS = _bool("LLM_FALLBACKS", True)  # server-side refusal fallback (Claude API, models that have it)
+# Embeddings for version A: "openai" (text-embedding-3-large) or "gemini"; empty = whichever has a key
+EMBED_PROVIDER = os.getenv("EMBED_PROVIDER", "").strip().lower() or (
+    "openai" if OPENAI_API_KEY else "gemini" if GEMINI_API_KEY else "")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "").strip() or (
+    "text-embedding-3-large" if EMBED_PROVIDER == "openai" else "gemini-embedding-001")
+EMBED_DIM = int(_float("EMBED_DIM", 1024 if EMBED_PROVIDER == "openai" else 768))  # stored as float16
+# Chat-API fallbacks (when there is no Claude key): Groq's free plan or OpenAI chat models
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b").strip()
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5-mini").strip()
 OPENAI_VISION_MODEL = os.getenv("OPENAI_VISION_MODEL", "").strip() or OPENAI_MODEL
 OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "low").strip()  # empty = model default
-# "openai", "groq" or "anthropic"; empty = whichever has a key (OpenAI, then Groq, then Claude)
+# Who labels and reads descriptions: "anthropic", "openai" or "groq"; empty = Claude if its key is set,
+# then OpenAI, then Groq. With LLM_PROVIDER=openai the OpenAI key is used for chat as well as embeddings.
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or (
-    "openai" if OPENAI_API_KEY else "groq" if GROQ_API_KEY else "anthropic")
+    "anthropic" if ANTHROPIC_API_KEY else "openai" if OPENAI_API_KEY else "groq" if GROQ_API_KEY else "anthropic")
 _KEYS = {"openai": OPENAI_API_KEY, "groq": GROQ_API_KEY, "anthropic": ANTHROPIC_API_KEY}
 LLM_ENABLED = _bool("LLM_ENABLED", True) and bool(_KEYS.get(LLM_PROVIDER))
 # OpenAI and Groq share one client (both speak the OpenAI chat API), see chat.py
 USE_CHAT_API = LLM_ENABLED and LLM_PROVIDER in ("openai", "groq")
 CHAT_MODEL = OPENAI_MODEL if LLM_PROVIDER == "openai" else GROQ_MODEL
 CHAT_VISION_MODEL = OPENAI_VISION_MODEL if LLM_PROVIDER == "openai" else GROQ_VISION_MODEL
-LLM_MODEL = os.getenv("LLM_MODEL", "claude-opus-5-5").strip()
-LLM_FALLBACKS = _bool("LLM_FALLBACKS", True)  # server-side refusal fallback (Claude API only)
 
 # --- Issues / PDF ---------------------------------------------------------
 CHROMIUM_EXECUTABLE = os.getenv("CHROMIUM_EXECUTABLE", "").strip() or None
 AUTO_ISSUE = _bool("AUTO_ISSUE", True)  # generate issues automatically when due
-MAX_PER_CREATOR_PENALTY = _float("DIVERSITY_PENALTY", 0.8)  # score x0.8 per extra post from the same creator
+DIVERSITY_STEP = _float("DIVERSITY_STEP", 0.15)  # each further post from the same creator scores this much lower
 
 # --- Study ----------------------------------------------------------------
 # Comma separated list (e.g. P01,P02,...). Empty = any code is accepted.
 PARTICIPANT_CODES = {c.strip().upper() for c in os.getenv("PARTICIPANT_CODES", "").split(",") if c.strip()}
 ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()  # enables /api/admin/export and /api/admin/backup
-# With real Instagram data the server refuses to start without PARTICIPANT_CODES, unless this is true.
+# The User Study II participants (P01-P24, four per version order): they can always log in, also when
+# PARTICIPANT_CODES lists other codes. Their order comes from the number (study.py).
+STUDY_CODES = {c.strip().upper() for c in os.getenv("STUDY_CODES", ",".join(f"P{i:02d}" for i in range(1, 25))).split(",")
+               if c.strip()}
+# With real Instagram data only PARTICIPANT_CODES, STUDY_CODES and TEST_CODES can log in, unless this is true.
 ALLOW_OPEN_LOGIN = _bool("ALLOW_OPEN_LOGIN", False)
 BACKUP_KEEP = int(_float("BACKUP_KEEP", 7))
 # "Add a creator" suggests creators already loaded for other participants, but only those followed

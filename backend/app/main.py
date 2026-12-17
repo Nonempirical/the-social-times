@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, issues, links, pdf, scraper, study
+from . import config, embed, issues, labelling, links, llm, pdf, scraper, study
 from .db import ex, init_db, jload, now_iso, q, q1, tx
 from .ranking import merged_prefs, rank_magazine, slots_for
 from .worker import BACKUP_DIR, make_backup, worker
@@ -23,12 +23,17 @@ from .worker import BACKUP_DIR, make_backup, worker
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
+def login_restricted() -> bool:
+    """Only listed codes may log in: when PARTICIPANT_CODES is set, and always with real Instagram data."""
+    return bool(config.PARTICIPANT_CODES) or (config.SCRAPER_MODE != "demo" and not config.ALLOW_OPEN_LOGIN)
+
+
 def check_config():
     """Refuse to start in setups that would expose real people's posts or can't collect anything."""
     if config.SCRAPER_MODE not in ("demo", "instaloader", "apify"):
         raise RuntimeError(f"SCRAPER_MODE must be demo, instaloader or apify (got {config.SCRAPER_MODE!r})")
-    if config.SCRAPER_MODE != "demo" and not config.PARTICIPANT_CODES and not config.ALLOW_OPEN_LOGIN:
-        raise RuntimeError("With real Instagram data, set PARTICIPANT_CODES (or ALLOW_OPEN_LOGIN=true for a private test).")
+    if login_restricted() and not (config.PARTICIPANT_CODES or config.STUDY_CODES):
+        raise RuntimeError("With real Instagram data, set PARTICIPANT_CODES or STUDY_CODES (or ALLOW_OPEN_LOGIN=true for a private test).")
     if config.SCRAPER_MODE == "apify" and not config.APIFY_TOKEN:
         raise RuntimeError("SCRAPER_MODE=apify needs APIFY_TOKEN")
 
@@ -96,7 +101,7 @@ def login(body: LoginIn, request: Request):
     code = body.code.strip().upper()
     if not CODE_RE.match(code):
         _login_failed(ip, 400, "Participant codes are 2-20 letters or digits, e.g. P07.")
-    if config.PARTICIPANT_CODES and code not in config.PARTICIPANT_CODES and code not in config.TEST_CODES:
+    if login_restricted() and code not in config.PARTICIPANT_CODES | config.STUDY_CODES | config.TEST_CODES:
         _login_failed(ip, 403, "Unknown participant code.")
     u = q1("SELECT * FROM users WHERE code=?", (code,))
     if u and code in config.TEST_CODES:  # every test starts from scratch
@@ -153,8 +158,10 @@ class StudyIn(BaseModel):
 
 @app.post("/api/me/study")
 def set_study_step(body: StudyIn, u=Depends(current_user)):
-    """Move to another version of the study. Its preferences start empty again; the creators stay."""
-    study.reset(u["id"])
+    """Move to another version of the study. Every version keeps its own settings (the ranking ignores the
+    other versions' controls), so nothing is cleared; the settings of the version left are logged."""
+    if body.step != study.state(u)["step"]:
+        study.log_settings(u, body.step)
     ex("UPDATE users SET study_step=? WHERE id=?", (body.step, u["id"]))
     return user_public(q1("SELECT * FROM users WHERE id=?", (u["id"],)))
 
@@ -628,7 +635,8 @@ def issue_thumb(issue_id: int, request: Request, x_participant: str = Header(def
 def status():
     """Also the health check of the hosting platform."""
     return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_provider": config.LLM_PROVIDER,
-            "llm_model": config.CHAT_MODEL if config.USE_CHAT_API else config.LLM_MODEL,
+            "llm_model": llm.ai_name(), "label_model": config.LABEL_MODEL if config.LLM_PROVIDER == "anthropic" else config.CHAT_MODEL,
+            "embeddings": f"{config.EMBED_PROVIDER}:{config.EMBED_MODEL}" if embed.enabled() else None,
             "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status()}
 
 
@@ -647,6 +655,29 @@ def admin_backup():
     return FileResponse(f, media_type="application/vnd.sqlite3", filename=f.name)
 
 
+@app.post("/api/admin/label", dependencies=[Depends(admin)])
+def admin_label(trial: int = 0):
+    """Labels the post pool with Claude (LABEL_MODEL) in one Message Batch: ?trial=30 for a sample first,
+    no trial for every post this model hasn't labelled yet. Then GET this URL for progress and the labels."""
+    try:
+        return labelling.start(trial=max(0, trial) or None)
+    except Exception as e:  # e.g. a wrong key: say so instead of a bare 500
+        logging.getLogger("api").exception("labelling batch failed to start")
+        raise HTTPException(502, f"Could not start the labelling batch: {e}")
+
+
+@app.get("/api/admin/label", dependencies=[Depends(admin)])
+def admin_label_status():
+    labelling.poll()
+    return labelling.status()
+
+
+@app.post("/api/admin/embed", dependencies=[Depends(admin)])
+def admin_embed():
+    """Embeds every post that has no vector from the current embedding model yet, now."""
+    return labelling.embed_all()
+
+
 @app.get("/api/admin/export", dependencies=[Depends(admin)])
 def admin_export():
     """Study export: every participant's preferences ("model") and issue log."""
@@ -658,8 +689,11 @@ def admin_export():
             mm["issues"] = [dict(i, details=jload(i["details"], {}))
                             for i in q("SELECT * FROM issues WHERE magazine_id=? ORDER BY id", (m["id"],))]
             mags.append(mm)
+        log = [dict(r, prefs=jload(r["prefs"], {}), levels=jload(r["levels"], {}))
+               for r in q("SELECT version, to_version, magazine_id, prefs, levels, created_at FROM study_log"
+                          " WHERE user_id=? ORDER BY id", (u["id"],))]
         out.append({"code": u["code"], "created_at": u["created_at"], "text_size": u["text_size"],
-                    "font": u["font"], "magazines": mags})
+                    "font": u["font"], "magazines": mags, "study_log": log})
     return out
 
 

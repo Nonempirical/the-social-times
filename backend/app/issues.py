@@ -64,10 +64,13 @@ def generate_issue(mag_id: int, trigger: str = "manual") -> dict:
     details = {
         "prefs": result["prefs"],
         "window_days": result["window_days"],
-        "posts": [{k: r[k] for k in ("shortcode", "username", "score", "final", "components", "reason", "kind")}
+        "posts": [{k: r.get(k) for k in ("shortcode", "username", "score", "final", "components", "reason", "kind",
+                                         "relevance_source", "label_source", "guaranteed")}
                   for r in selected],
         "candidates": len(result["posts"]),
         "llm": config.LLM_ENABLED,
+        "ai": {"provider": config.LLM_PROVIDER if config.LLM_ENABLED else None, "prompt_model": llm.ai_name(),
+               "label_model": config.LABEL_MODEL, "embeddings": f"{config.EMBED_PROVIDER}:{config.EMBED_MODEL}"},
     }
     ex("UPDATE issues SET created_at=?, window_start=?, window_end=?, pdf_file=?, thumb_file=?, n_posts=?, details=?"
        " WHERE id=?",

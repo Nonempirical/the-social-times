@@ -18,9 +18,7 @@ const TEXTS = {
   'Leave without saving your changes?': ['Lämna sidan utan att spara ändringarna?', 'Seite verlassen, ohne die Änderungen zu speichern?'],
   // study versions
   'Study version': ['Studieversion', 'Studienversion'],
-  'Version {n} of 3': ['Version {n} av 3', 'Version {n} von 3'],
-  'Go on to version {n} of 3? The settings of this version are cleared. Your creators stay.': ['Gå vidare till version {n} av 3? Inställningarna för den här versionen rensas. Dina konton finns kvar.', 'Weiter zu Version {n} von 3? Die Einstellungen dieser Version werden gelöscht. Deine Konten bleiben.'],
-  'Go back to version {n} of 3? Its settings start empty again. Your creators stay.': ['Gå tillbaka till version {n} av 3? Dess inställningar börjar om. Dina konton finns kvar.', 'Zurück zu Version {n} von 3? Ihre Einstellungen beginnen von vorn. Deine Konten bleiben.'],
+  'Version {n} of 3': ['Version {n} av 3', 'Teil {n} von 3'],
   'Next →': ['Nästa →', 'Weiter →'],
   '← Back': ['← Tillbaka', '← Zurück'],
   'All posts': ['Alla inlägg', 'Alle Beiträge'],

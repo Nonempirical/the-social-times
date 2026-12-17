@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS post_labels (
 CREATE TABLE IF NOT EXISTS post_vectors (
     shortcode TEXT PRIMARY KEY,
     model TEXT NOT NULL,
-    vec BLOB NOT NULL  -- float16 unit vector from Gemini (embed.py)
+    vec BLOB NOT NULL  -- float16 unit vector (embed.py), per model
 );
 CREATE TABLE IF NOT EXISTS theme_vectors (
     key TEXT PRIMARY KEY,  -- hash of model and a description's theme
@@ -108,6 +108,29 @@ CREATE TABLE IF NOT EXISTS issues (
     n_posts INTEGER,
     trigger TEXT,
     details TEXT
+);
+CREATE TABLE IF NOT EXISTS study_log (  -- each version's settings, saved whenever the participant moves on
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code TEXT,
+    version TEXT,            -- A, B or C: the version that was left
+    to_version TEXT,
+    magazine_id INTEGER,
+    prefs TEXT,              -- what that version's ranking used (study.apply)
+    levels TEXT,             -- {username: level 5/3/1}
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS label_jobs (  -- labelling the whole pool in one Message Batch (labelling.py)
+    id INTEGER PRIMARY KEY,
+    batch_id TEXT,
+    model TEXT,
+    trial INTEGER DEFAULT 0,  -- 1: a sample to check the labels first
+    shortcodes TEXT,          -- JSON list
+    status TEXT,              -- running, imported, failed
+    counts TEXT,              -- JSON: succeeded, errored, ...
+    error TEXT,
+    created_at TEXT,
+    ended_at TEXT
 );
 CREATE TABLE IF NOT EXISTS usage (
     month TEXT PRIMARY KEY,  -- e.g. 2026-12
@@ -204,6 +227,11 @@ def init_db():
         if "hidden_at" not in [r[1] for r in c.execute("PRAGMA table_info(issues)")]:
             c.execute("ALTER TABLE issues ADD COLUMN hidden_at TEXT")
         c.execute("PRAGMA user_version=6")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 7:
+        # which model labelled a post, so labelling the pool again skips posts this model already did
+        if "label_model" not in [r[1] for r in c.execute("PRAGMA table_info(post_labels)")]:
+            c.execute("ALTER TABLE post_labels ADD COLUMN label_model TEXT")
+        c.execute("PRAGMA user_version=7")
 
 
 def backup(dest) -> None:

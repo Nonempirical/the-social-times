@@ -8,3 +8,4 @@ python-dotenv==1.2.4
 python-multipart==0.0.34
 requests==2.34.2
 numpy==2.5.5
+openai==3.72.0

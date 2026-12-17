@@ -1,10 +1,12 @@
-"""Text embeddings for version A's free-text description, from the Gemini API (gemini-embedding-001).
+"""Text embeddings for version A's free-text description: OpenAI (text-embedding-3-large, OPENAI_API_KEY)
+or Google's Gemini API (gemini-embedding-001, GEMINI_API_KEY), see EMBED_PROVIDER.
 
 Each post's caption, picture description and topics are turned into a vector once (when the post is
 labelled, or by the background backfill) and kept in post_vectors as float16 (EMBED_DIM numbers, 1.5 KB a
 post at 768). A description then only needs its own few themes embedded (cached in theme_vectors), and the
-cosine similarity is instant. Without GEMINI_API_KEY, or while Gemini errors or rate-limits, nothing is
-embedded and version A uses its word lists and labels alone.
+cosine similarity is instant. Vectors are stored per model ("model/dimensions"), so after a switch every
+post is embedded again by the backfill and old vectors are simply not used. Without a key, or while the
+provider errors or rate-limits, nothing is embedded and version A uses its word lists and labels alone.
 """
 import hashlib
 import logging
@@ -19,20 +21,60 @@ from .db import ex, q, tx
 
 log = logging.getLogger("embed")
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
-BATCH = 80  # texts per request. The free tier counts every text and allows 100 a minute: the backfill
+OPENAI_BATCH = 256  # texts per OpenAI request
+BATCH = 80  # texts per Gemini request, and posts per backfill round. The free tier counts every text and allows 100 a minute: the backfill
             # sends one batch a minute (worker tick), which leaves room for descriptions' themes
 _paused_until = 0.0
 _lock = threading.Lock()
 
 
+_openai = None
+
+
+def enabled() -> bool:
+    return config.EMBED_PROVIDER == "openai" and bool(config.OPENAI_API_KEY) or \
+        config.EMBED_PROVIDER == "gemini" and bool(config.GEMINI_API_KEY)
+
+
 def available() -> bool:
-    return bool(config.GEMINI_API_KEY) and time.time() >= _paused_until
+    return enabled() and time.time() >= _paused_until
 
 
 def _pause(seconds: float, why: str) -> None:
     global _paused_until
     _paused_until = time.time() + seconds
-    log.warning("Gemini embeddings paused for %ds: %s", seconds, why)
+    log.warning("%s embeddings paused for %ds: %s", config.EMBED_PROVIDER, seconds, why)
+
+
+def _openai_client():
+    global _openai
+    if _openai is None:
+        from openai import OpenAI
+
+        _openai = OpenAI(api_key=config.OPENAI_API_KEY, timeout=30, max_retries=2)
+    return _openai
+
+
+def _embed_openai(texts: list[str], tries: int) -> list | None:
+    import openai
+
+    out = []
+    c = _openai_client() if tries > 1 else _openai_client().with_options(max_retries=0)
+    for i in range(0, len(texts), OPENAI_BATCH):
+        try:
+            r = c.embeddings.create(model=config.EMBED_MODEL, input=[t[:6000] for t in texts[i:i + OPENAI_BATCH]],
+                                    dimensions=config.EMBED_DIM)
+        except openai.RateLimitError as e:
+            _pause(60, f"rate limit ({e.status_code})")
+            return None
+        except openai.APIStatusError as e:
+            _pause(600 if e.status_code in (400, 401, 403, 404) else 60, f"HTTP {e.status_code}: {str(e)[:200]}")
+            return None
+        except openai.APIConnectionError as e:
+            _pause(60, f"connection error ({e.__class__.__name__})")
+            return None
+        out.extend(d.embedding for d in sorted(r.data, key=lambda d: d.index))
+    return out
 
 
 def _retry_delay(resp) -> float:
@@ -53,7 +95,11 @@ def _embed(texts: list[str], task: str, tries: int = 3) -> np.ndarray | None:
         return None
     out = []
     with _lock:
-        for i in range(0, len(texts), BATCH):
+        if config.EMBED_PROVIDER == "openai":
+            out = _embed_openai(texts, tries)
+            if out is None:
+                return None
+        for i in range(0, len(texts), BATCH) if config.EMBED_PROVIDER == "gemini" else ():
             body = {"requests": [{"model": f"models/{config.EMBED_MODEL}", "taskType": task,
                                   "outputDimensionality": config.EMBED_DIM,
                                   "content": {"parts": [{"text": t[:6000]}]}} for t in texts[i:i + BATCH]]}
@@ -80,7 +126,7 @@ def _embed(texts: list[str], task: str, tries: int = 3) -> np.ndarray | None:
                 out.extend(e["values"] for e in r.json()["embeddings"])
                 break
     v = np.array(out, dtype="float32")
-    # a shortened gemini-embedding-001 vector is not unit length: normalise it
+    # a shortened vector is not unit length: normalise it
     return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
 
 
@@ -134,6 +180,10 @@ def embed_shortcodes(shortcodes: list[str]) -> int:
     return embed_posts(_with_labels(f"p.shortcode IN ({','.join('?' * len(shortcodes))})", list(shortcodes)))
 
 
+def model_tag() -> str:
+    return _model_tag()
+
+
 def backfill(limit: int = BATCH) -> int:  # one batch: called once a minute
     """Embed posts that have none yet (after the key is added, or after a pause)."""
     if not available():
@@ -148,7 +198,7 @@ def backfill(limit: int = BATCH) -> int:  # one batch: called once a minute
 
 def for_posts(posts: list[dict]) -> dict:
     """{shortcode: unit vector} for the posts that have one (never calls the API)."""
-    if not posts or not config.GEMINI_API_KEY:
+    if not posts or not enabled():
         return {}
     marks = ",".join("?" * len(posts))
     rows = q(f"SELECT shortcode, vec FROM post_vectors WHERE model=? AND shortcode IN ({marks})",
@@ -158,7 +208,7 @@ def for_posts(posts: list[dict]) -> dict:
 
 def themes(texts: list[str]) -> np.ndarray | None:
     """Unit vectors for a description's themes (short phrases), cached; None if not all can be had."""
-    if not texts or not config.GEMINI_API_KEY:
+    if not texts or not enabled():
         return None
     texts = [f"Posts about {t.strip()}" for t in texts]  # matched posts best in tests (EN and SV)
     keys = [hashlib.sha1(f"{_model_tag()}|{t.lower()}".encode()).hexdigest()[:16] for t in texts]

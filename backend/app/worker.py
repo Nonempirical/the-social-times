@@ -15,7 +15,7 @@ import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
-from . import chat, config, embed, issues, llm, scraper
+from . import chat, config, embed, issues, labelling, llm, scraper
 from .db import backup, ex, jload, parse_dt, q, q1, tx
 
 log = logging.getLogger("worker")
@@ -245,8 +245,9 @@ class Worker:
                 for u in {r["username"] for r in q("SELECT DISTINCT username FROM subscriptions")} | set(config.STUDY_CREATORS):
                     self.enqueue(u)
                 self._backfill_avatar()
+                labelling.poll()  # a finished labelling batch is imported (and embedded)
                 if not self.queue and not self.current:
-                    embed.backfill()  # posts with no vector yet (e.g. after GEMINI_API_KEY was added)
+                    embed.backfill()  # posts with no vector from the current model yet (e.g. after a new key)
                 if config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
                     llm.label_posts([r["shortcode"] for r in q(
                         "SELECT p.shortcode FROM posts p JOIN post_labels l USING(shortcode) JOIN subscriptions s USING(username)"

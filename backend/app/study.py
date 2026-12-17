@@ -5,8 +5,9 @@
   C  Checkboxes  only "Type of content" and "Most important to me"
 
 Participant n (from a code like P07-ABC123) gets sequence ((n - 1) mod 6) + 1; test accounts and other
-codes get A, B, C. Between versions the magazine goes back to the starting state: same creators, no
-preferences. While a version is on, the ranking ignores the controls of the other two.
+codes get A, B, C. Every version opens with the starting state (no prompt, all creators "Average", only Photos
+ticked) and keeps its own settings when the participant moves on and comes back: while a version is on, the
+ranking ignores the controls of the other two, so nothing has to be cleared. Each move is logged (study_log).
 """
 import json
 import re
@@ -50,7 +51,7 @@ def version_of_user(user_id: int) -> str:
 def apply(prefs: dict, version: str) -> dict:
     """The preferences the ranking may use in this version; the other versions' controls count for nothing."""
     p = {k: (dict(v) if isinstance(v, dict) else v) for k, v in prefs.items()}
-    w = p["weights"]
+    p["weights"] = w = dict(DEFAULT_PREFS["weights"])  # participants can't change the weights; old saved ones don't count
     if version != "A":
         p["prompt"] = ""
         w["relevance"] = 0.0
@@ -60,6 +61,18 @@ def apply(prefs: dict, version: str) -> dict:
         p["importance"] = dict(START_PREFS["importance"])
         p["content_types"] = dict(START_PREFS["content_types"])
     return p
+
+
+def log_settings(u: dict, to_step: int) -> None:
+    """Saves what the current version's ranking uses, per magazine, before the participant moves on."""
+    from .ranking import merged_prefs
+    st = state(u)
+    to_version = order_for(u["code"])[min(max(to_step, 0), 2)]
+    for m in q("SELECT id, prefs FROM magazines WHERE user_id=?", (u["id"],)):
+        levels = {s["username"]: int(s["rank"] or 3) for s in q("SELECT username, rank FROM subscriptions WHERE magazine_id=?", (m["id"],))}
+        ex("INSERT INTO study_log(user_id, code, version, to_version, magazine_id, prefs, levels, created_at)"
+           " VALUES (?,?,?,?,?,?,?,?)", (u["id"], u["code"], st["version"], to_version, m["id"],
+                                         json.dumps(apply(merged_prefs(m["prefs"]), st["version"])), json.dumps(levels), now_iso()))
 
 
 def reset(user_id: int) -> None:

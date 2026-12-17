@@ -6,8 +6,8 @@ import { t } from '../i18n.js'
 // It can be dragged by its grip to the other side or up and down; it always snaps to an edge (an outline
 // shows where it will land) and the place is kept in this browser. Keyboard: on the grip, ← → change
 // the side and ↑ ↓ move it.
-// Shows the step only (no version names, so participants aren't primed). Moving on clears the
-// preferences (prompt, levels, checkboxes) but keeps the creators.
+// Shows the step only (no version names, so participants aren't primed). Every version keeps its own
+// settings (prompt, levels, checkboxes); the creators are shared.
 export default function StudyBar({ user, setUser }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -48,11 +48,8 @@ export default function StudyBar({ user, setUser }) {
   const style = drag ? { left: drag.x - drag.dx, top: drag.y - drag.dy, transform: 'none' }
     : snap ? { left: snap.left, right: 'auto', top: snap.top }
       : { top: dock.y }
+  // each version keeps its own settings, so moving between them needs no confirmation
   const go = async (to) => {
-    const ask = to > step
-      ? t('Go on to version {n} of 3? The settings of this version are cleared. Your creators stay.', { n: to + 1 })
-      : t('Go back to version {n} of 3? Its settings start empty again. Your creators stay.', { n: to + 1 })
-    if (!window.confirm(ask)) return
     setBusy(true)
     setErr('')
     try {
