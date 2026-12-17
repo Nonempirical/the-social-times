@@ -635,7 +635,7 @@ def issue_thumb(issue_id: int, request: Request, x_participant: str = Header(def
 def status():
     """Also the health check of the hosting platform."""
     return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_provider": config.LLM_PROVIDER,
-            "llm_model": llm.ai_name(), "label_model": config.LABEL_MODEL if config.LLM_PROVIDER == "anthropic" else config.CHAT_MODEL,
+            "llm_model": llm.ai_name(), "label_model": config.LABEL_MODEL,
             "embeddings": f"{config.EMBED_PROVIDER}:{config.EMBED_MODEL}" if embed.enabled() else None,
             "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status()}
 

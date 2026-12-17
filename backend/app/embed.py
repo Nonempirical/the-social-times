@@ -46,7 +46,7 @@ def _pause(seconds: float, why: str) -> None:
     log.warning("%s embeddings paused for %ds: %s", config.EMBED_PROVIDER, seconds, why)
 
 
-def _openai_client():
+def openai_client():
     global _openai
     if _openai is None:
         from openai import OpenAI
@@ -59,7 +59,7 @@ def _embed_openai(texts: list[str], tries: int) -> list | None:
     import openai
 
     out = []
-    c = _openai_client() if tries > 1 else _openai_client().with_options(max_retries=0)
+    c = openai_client() if tries > 1 else openai_client().with_options(max_retries=0)
     for i in range(0, len(texts), OPENAI_BATCH):
         try:
             r = c.embeddings.create(model=config.EMBED_MODEL, input=[t[:6000] for t in texts[i:i + OPENAI_BATCH]],

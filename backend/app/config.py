@@ -72,45 +72,45 @@ APIFY_FOLLOWING_INPUT = os.getenv("APIFY_FOLLOWING_INPUT", '{"usernames": ["{use
 FOLLOWING_LOOKUP = SCRAPER_MODE == "demo" or bool(APIFY_TOKEN and APIFY_FOLLOWING_ACTOR)
 
 # --- LLM ------------------------------------------------------------------
-# Claude (ANTHROPIC_API_KEY) labels the posts and reads the descriptions in version A; OpenAI
-# (OPENAI_API_KEY) makes the embeddings. Without a key, each part falls back (Groq, Gemini, keywords).
+# One AI provider labels the posts and reads the descriptions in version A: OpenAI (OPENAI_API_KEY) or Claude
+# (ANTHROPIC_API_KEY); Groq's free plan without either. OpenAI also makes the embeddings (or Gemini).
+# Without any key, keywords take over.
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-# Claude models: labelling (picture + caption of every post, once) and version A (reading a description,
-# then reading its best RERANK_TOP posts)
-LABEL_MODEL = os.getenv("LABEL_MODEL", "claude-opus-5-5").strip()
-LABEL_EFFORT = os.getenv("LABEL_EFFORT", "medium").strip()  # low, medium, high
+# "openai", "anthropic" or "groq"; empty = OpenAI if its key is set, then Claude, then Groq
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or (
+    "openai" if OPENAI_API_KEY else "anthropic" if ANTHROPIC_API_KEY else "groq" if GROQ_API_KEY else "openai")
+_KEYS = {"openai": OPENAI_API_KEY, "groq": GROQ_API_KEY, "anthropic": ANTHROPIC_API_KEY}
+LLM_ENABLED = _bool("LLM_ENABLED", True) and bool(_KEYS.get(LLM_PROVIDER))
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b").strip()
+_LABEL = {"openai": "gpt-6.2-sol", "anthropic": "claude-opus-5-5", "groq": GROQ_VISION_MODEL}
+_PROMPT = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5", "groq": GROQ_MODEL}
+# Labelling: picture (always; a carousel's first, the one stored) + caption of every post, once; the pool
+# in one batch at half price (POST /api/admin/label). OpenAI: gpt-6.2-sol; Claude: claude-opus-5-5.
+LABEL_MODEL = os.getenv("LABEL_MODEL", "").strip() or _LABEL.get(LLM_PROVIDER, "")
+LABEL_EFFORT = os.getenv("LABEL_EFFORT", "medium").strip()  # reasoning effort: low, medium, high
 LABEL_IMAGE_PX = int(_float("LABEL_IMAGE_PX", 1024))  # longest side of the picture sent for labelling
-# New posts from the daily refresh are labelled right away, one request each, when there are at most this
-# many at once; more (a first fetch) get keywords until the pool is labelled in a batch (POST /api/admin/label)
+# New posts from the daily refresh are labelled at once when there are at most this many; more (a first
+# fetch) get keywords until the pool is labelled in a batch (POST /api/admin/label)
 LABEL_LIVE_MAX = int(_float("LABEL_LIVE_MAX", 12))
-PROMPT_MODEL = os.getenv("PROMPT_MODEL", "claude-haiku-5-5").strip()
+# Version A: reading a description, then its best RERANK_TOP posts. OpenAI: gpt-6-luna (or gpt-5.4-mini);
+# Claude: claude-haiku-5-5
+PROMPT_MODEL = os.getenv("PROMPT_MODEL", "").strip() or _PROMPT.get(LLM_PROVIDER, "")
 PROMPT_EFFORT = os.getenv("PROMPT_EFFORT", "low").strip()
 LLM_FALLBACKS = _bool("LLM_FALLBACKS", True)  # server-side refusal fallback (Claude API, models that have it)
+# OpenAI and Groq share one client (both speak the OpenAI chat API), see chat.py
+USE_CHAT_API = LLM_ENABLED and LLM_PROVIDER in ("openai", "groq")
+CHAT_MODEL = PROMPT_MODEL
+CHAT_VISION_MODEL = PROMPT_MODEL if LLM_PROVIDER == "openai" else GROQ_VISION_MODEL
 # Embeddings for version A: "openai" (text-embedding-3-large) or "gemini"; empty = whichever has a key
 EMBED_PROVIDER = os.getenv("EMBED_PROVIDER", "").strip().lower() or (
     "openai" if OPENAI_API_KEY else "gemini" if GEMINI_API_KEY else "")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "").strip() or (
     "text-embedding-3-large" if EMBED_PROVIDER == "openai" else "gemini-embedding-001")
 EMBED_DIM = int(_float("EMBED_DIM", 1024 if EMBED_PROVIDER == "openai" else 768))  # stored as float16
-# Chat-API fallbacks (when there is no Claude key): Groq's free plan or OpenAI chat models
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
-GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b").strip()
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5-mini").strip()
-OPENAI_VISION_MODEL = os.getenv("OPENAI_VISION_MODEL", "").strip() or OPENAI_MODEL
-OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "low").strip()  # empty = model default
-# Who labels and reads descriptions: "anthropic", "openai" or "groq"; empty = Claude if its key is set,
-# then OpenAI, then Groq. With LLM_PROVIDER=openai the OpenAI key is used for chat as well as embeddings.
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or (
-    "anthropic" if ANTHROPIC_API_KEY else "openai" if OPENAI_API_KEY else "groq" if GROQ_API_KEY else "anthropic")
-_KEYS = {"openai": OPENAI_API_KEY, "groq": GROQ_API_KEY, "anthropic": ANTHROPIC_API_KEY}
-LLM_ENABLED = _bool("LLM_ENABLED", True) and bool(_KEYS.get(LLM_PROVIDER))
-# OpenAI and Groq share one client (both speak the OpenAI chat API), see chat.py
-USE_CHAT_API = LLM_ENABLED and LLM_PROVIDER in ("openai", "groq")
-CHAT_MODEL = OPENAI_MODEL if LLM_PROVIDER == "openai" else GROQ_MODEL
-CHAT_VISION_MODEL = OPENAI_VISION_MODEL if LLM_PROVIDER == "openai" else GROQ_VISION_MODEL
 
 # --- Issues / PDF ---------------------------------------------------------
 CHROMIUM_EXECUTABLE = os.getenv("CHROMIUM_EXECUTABLE", "").strip() or None

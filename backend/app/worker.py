@@ -248,7 +248,9 @@ class Worker:
                 labelling.poll()  # a finished labelling batch is imported (and embedded)
                 if not self.queue and not self.current:
                     embed.backfill()  # posts with no vector from the current model yet (e.g. after a new key)
-                if config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
+                # Groq's free plan catches up on keyword-labelled posts a few at a time; OpenAI and Claude
+                # label the pool in one batch at half price instead (POST /api/admin/label)
+                if config.LLM_PROVIDER == "groq" and config.USE_CHAT_API and chat.available() and not self.queue and not self.current:
                     llm.label_posts([r["shortcode"] for r in q(
                         "SELECT p.shortcode FROM posts p JOIN post_labels l USING(shortcode) JOIN subscriptions s USING(username)"
                         " WHERE (l.source='heuristic' OR l.topics IS NULL) AND p.shortcode NOT LIKE 'demo\\_%' ESCAPE '\\'"

@@ -1,12 +1,13 @@
-"""Labelling the whole post pool once, with Claude (LABEL_MODEL), through the Message Batches API (half price).
+"""Labelling the whole post pool once (LABEL_MODEL), through OpenAI's Batch API or Claude's Message Batches
+API, both at half price.
 
   start(trial=30)  a sample first: up to 30 posts spread over the creators, to check the labels
   start()          every post in the pool that LABEL_MODEL hasn't labelled yet
   poll()           called by the worker every minute: imports a finished batch, then embeds those posts again
 
 Each post is one request with its picture (a carousel's first picture, the one stored) and caption, the
-same request as live labelling (llm.label_request). Most batches finish within an hour. Results are
-stored as they come in, so a restart of the server loses nothing: the batch id is kept in label_jobs.
+same request as live labelling (llm.label_request). Most batches finish within an hour (at most 24).
+The batch id is kept in label_jobs, so a restart of the server loses nothing.
 """
 import json
 import logging
@@ -47,13 +48,14 @@ def _todo(trial: int | None) -> list[dict]:
     return picked
 
 
+def _provider(model: str) -> str:
+    return "anthropic" if model.startswith("claude") else "openai"
+
+
 def start(trial: int | None = None) -> dict:
     """Sends the batch. Returns the job (or why nothing was sent)."""
-    from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
-    from anthropic.types.messages.batch_create_params import Request
-
-    if not config.ANTHROPIC_API_KEY:
-        return {"error": "ANTHROPIC_API_KEY is not set"}
+    if config.LLM_PROVIDER not in ("openai", "anthropic") or not config.LLM_ENABLED:
+        return {"error": "set OPENAI_API_KEY (or ANTHROPIC_API_KEY) to label in a batch"}
     with _lock:
         running = q1("SELECT id FROM label_jobs WHERE status='running'")
         if running:
@@ -61,29 +63,86 @@ def start(trial: int | None = None) -> dict:
         posts = _todo(trial)
         if not posts:
             return {"error": f"every post in the pool is already labelled by {config.LABEL_MODEL}"}
-        reqs = [Request(custom_id=p["shortcode"], params=MessageCreateParamsNonStreaming(**llm.label_request(p)))
-                for p in posts]
-        batch = llm.client().messages.batches.create(requests=reqs)
+        if config.LLM_PROVIDER == "openai":
+            lines = "\n".join(json.dumps({"custom_id": p["shortcode"], "method": "POST", "url": "/v1/chat/completions",
+                                          "body": llm.label_request(p)}) for p in posts)
+            c = embed.openai_client()
+            f = c.files.create(file=("labels.jsonl", lines.encode()), purpose="batch")
+            batch_id = c.batches.create(input_file_id=f.id, endpoint="/v1/chat/completions", completion_window="24h",
+                                        metadata={"job": "social-times labels"}).id
+        else:
+            from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
+            from anthropic.types.messages.batch_create_params import Request
+
+            reqs = [Request(custom_id=p["shortcode"], params=MessageCreateParamsNonStreaming(**llm.label_request(p)))
+                    for p in posts]
+            batch_id = llm.client().messages.batches.create(requests=reqs).id
         jid = ex("INSERT INTO label_jobs(batch_id, model, trial, shortcodes, status, created_at) VALUES (?,?,?,?,?,?)",
-                 (batch.id, config.LABEL_MODEL, int(bool(trial)), json.dumps([p["shortcode"] for p in posts]),
+                 (batch_id, config.LABEL_MODEL, int(bool(trial)), json.dumps([p["shortcode"] for p in posts]),
                   "running", now_iso()))
-        log.info("labelling batch %s sent: %d posts with %s", batch.id, len(posts), config.LABEL_MODEL)
+        log.info("labelling batch %s sent: %d posts with %s", batch_id, len(posts), config.LABEL_MODEL)
     return status(jid)
 
 
 def poll() -> None:
     """Imports finished batches (worker tick, and every status request)."""
-    if not config.ANTHROPIC_API_KEY:
-        return
     for job in q("SELECT * FROM label_jobs WHERE status='running'"):
         with _lock:
             try:
-                _poll_one(job)
+                if _provider(job["model"]) == "openai":
+                    _poll_openai(job)
+                elif config.ANTHROPIC_API_KEY:
+                    _poll_anthropic(job)
             except Exception as e:  # e.g. network: try again next minute
                 log.warning("labelling job %s: %s", job["id"], e)
 
 
-def _poll_one(job: dict) -> None:
+def _finish(job: dict, results: dict, errors: dict, counts: dict) -> None:
+    for i in range(0, len(results), 50):  # stored (and embedded) in parts
+        llm.store_labels(dict(list(results.items())[i:i + 50]), job["model"])
+    counts |= {"imported": len(results), "failed": len(errors)}
+    ex("UPDATE label_jobs SET status='imported', counts=?, error=?, ended_at=? WHERE id=?",
+       (json.dumps(counts), json.dumps(errors) if errors else None, now_iso(), job["id"]))
+    log.info("labelling batch %s imported: %d labelled, %d failed", job["batch_id"], len(results), len(errors))
+
+
+def _poll_openai(job: dict) -> None:
+    from . import chat
+
+    if not config.OPENAI_API_KEY:
+        return
+    c = embed.openai_client()
+    b = c.batches.retrieve(job["batch_id"])
+    rc = b.request_counts
+    counts = {"status": b.status, "total": getattr(rc, "total", None), "completed": getattr(rc, "completed", None),
+              "failed": getattr(rc, "failed", None)}
+    if b.status in ("validating", "in_progress", "finalizing", "cancelling"):
+        ex("UPDATE label_jobs SET counts=? WHERE id=?", (json.dumps(counts), job["id"]))
+        return
+    results, errors = {}, {}
+    if b.output_file_id:  # also after "expired": the finished part
+        for line in c.files.content(b.output_file_id).text.splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            resp = r.get("response") or {}
+            data = chat.answer_of(resp.get("body") or {}) if resp.get("status_code") == 200 else None
+            if data:
+                results[r["custom_id"]] = (llm.clean_label(data), "llm")
+            else:
+                errors[r["custom_id"]] = (r.get("error") or {}).get("code") or f"HTTP {resp.get('status_code')}"
+    if b.error_file_id:
+        for line in c.files.content(b.error_file_id).text.splitlines():
+            if line.strip():
+                r = json.loads(line)
+                errors[r["custom_id"]] = ((r.get("error") or {}).get("code")
+                                          or ((r.get("response") or {}).get("body") or {}).get("error", {}).get("message", "error"))
+    if b.status != "completed" and not results:
+        errors["batch"] = f"{b.status}: {getattr(b, 'errors', None)}"
+    _finish(job, results, errors, counts)
+
+
+def _poll_anthropic(job: dict) -> None:
     c = llm.client()
     b = c.messages.batches.retrieve(job["batch_id"])
     counts = b.request_counts.model_dump() if hasattr(b.request_counts, "model_dump") else dict(b.request_counts)
@@ -102,12 +161,7 @@ def _poll_one(job: dict) -> None:
             errors[r.custom_id] = r.result.error.error.type
         else:
             errors[r.custom_id] = r.result.type  # canceled, expired: a new start() sends them again
-    for i in range(0, len(results), 50):  # stored (and embedded) in parts
-        llm.store_labels(dict(list(results.items())[i:i + 50]), job["model"])
-    counts |= {"imported": len(results), "failed": len(errors)}
-    ex("UPDATE label_jobs SET status='imported', counts=?, error=?, ended_at=? WHERE id=?",
-       (json.dumps(counts), json.dumps(errors) if errors else None, now_iso(), job["id"]))
-    log.info("labelling batch %s imported: %d labelled, %d failed", job["batch_id"], len(results), len(errors))
+    _finish(job, results, errors, counts)
 
 
 def status(job_id: int | None = None) -> dict:

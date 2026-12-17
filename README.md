@@ -55,10 +55,10 @@ Serverless platforms such as Vercel don't offer these. Railway, Render, Fly.io o
    Railway finds `railway.json` and builds the `Dockerfile`.
 2. In the service: *Settings → Volumes → Add volume*, mount path `/data`. Without a volume every
    deploy starts with an empty database.
-3. *Variables*: add at least `SCRAPER_MODE=apify`, `APIFY_TOKEN`, `ADMIN_KEY`, `ANTHROPIC_API_KEY`
-   (labelling and version A) and `OPENAI_API_KEY` (embeddings). The study codes P01–P24 work without
-   `PARTICIPANT_CODES`. The rest of `.env.example` is optional; the AI models have defaults
-   (`LABEL_MODEL=claude-opus-5-5`, `PROMPT_MODEL=claude-haiku-5-5`, `EMBED_MODEL=text-embedding-3-large`).
+3. *Variables*: add at least `SCRAPER_MODE=apify`, `APIFY_TOKEN`, `ADMIN_KEY` and `OPENAI_API_KEY`
+   (labelling, version A and embeddings). The study codes P01–P24 work without `PARTICIPANT_CODES`.
+   The rest of `.env.example` is optional; the AI models have defaults (`LABEL_MODEL=gpt-6.2-sol`,
+   `PROMPT_MODEL=gpt-6-luna`, `EMBED_MODEL=text-embedding-3-large`).
 4. *Settings → Networking → Generate domain* (or add your own). HTTPS is included.
 
 The health check is `/api/status`. Every push to the connected branch deploys again; the data in
@@ -76,9 +76,9 @@ curl -H "X-Admin-Key: …" https://your-app/api/admin/label        # progress, t
 curl -X POST -H "X-Admin-Key: …" https://your-app/api/admin/label
 ```
 
-Labelling goes through Claude's Message Batches API at half price; most batches finish within an hour
+Labelling goes through OpenAI's Batch API (or Claude's Message Batches API) at half price; most batches finish within an hour
 (at most 24). The server imports the result by itself (it checks every minute, also after a restart) and
-embeds the labelled posts again with OpenAI. `POST /api/admin/embed` embeds any post still missing a
+embeds the labelled posts again. `POST /api/admin/embed` embeds any post still missing a
 vector at once. Posts already labelled by `LABEL_MODEL` are skipped, so running it again only sends new
 or failed posts.
 
@@ -161,22 +161,22 @@ Add the creators a few hours before the session, so everything has loaded when p
 * In demo mode the list is made up, so the flow can be tried offline.
 
 ### Understanding posts (`backend/app/llm.py`, `labelling.py`, `embed.py`, `chat.py`)
-* **Claude** (`ANTHROPIC_API_KEY`) does the reading. Without it the provider is OpenAI chat, then Groq
-  (`LLM_PROVIDER` forces one; both share `chat.py`), and without any key keywords take over.
-* **Labels (once per post, shared):** `LABEL_MODEL` (default `claude-opus-5-5`, effort `medium`;
-  `claude-sonnet-5-5` is the cheaper alternative) looks at the picture (always; a carousel's first
-  picture, the one stored, at most `LABEL_IMAGE_PX` 1024 px) and the caption, and returns the kind of
-  post (photo, text, shared), whether it is sponsored, which topics apply (`backend/app/topics.py`) and a
-  short description. The pool is labelled in one Message Batch (`POST /api/admin/label`, above); a few
-  new posts from the daily refresh are labelled at once. `post_labels.label_model` records the model.
-* **Version A:** `PROMPT_MODEL` (default `claude-haiku-5-5`, effort `low`) reads the description and
-  then the best `RERANK_TOP` posts (below).
+* **OpenAI** (`OPENAI_API_KEY`) does the reading; Claude (`ANTHROPIC_API_KEY`) is the alternative, and
+  Groq's free plan the fallback (`LLM_PROVIDER` forces one). Without any key keywords take over.
+* **Labels (once per post, shared):** `LABEL_MODEL` (OpenAI `gpt-6.2-sol`, Claude `claude-opus-5-5`;
+  reasoning effort `medium`) looks at the picture (always; a carousel's first picture, the one stored,
+  at most `LABEL_IMAGE_PX` 1024 px, OpenAI detail `high`) and the caption, and returns the kind of post
+  (photo, text, shared), whether it is sponsored, which topics apply (`backend/app/topics.py`) and a
+  short description. The pool is labelled in one batch (`POST /api/admin/label`, above); a few new posts
+  from the daily refresh are labelled at once. `post_labels.label_model` records the model.
+* **Version A:** `PROMPT_MODEL` (OpenAI `gpt-6-luna`, or `gpt-5.4-mini`; Claude `claude-haiku-5-5`;
+  effort `low`) reads the description and then the best `RERANK_TOP` posts (below).
 * **Embeddings:** OpenAI `text-embedding-3-large` at 1024 dimensions (`OPENAI_API_KEY`), or Gemini
   (`GEMINI_API_KEY`) without it. Vectors are stored per model, so a switch embeds every post again.
 * Every failure (no key, API error, refusal) falls back to keyword heuristics, so an issue is always
   produced. Which source scored a post is shown and logged with each issue: `relevance_source` (e.g.
-  `fast-llm:claude-haiku-5-5+vec:text-embedding-3-large`, or `llm:claude-haiku-5-5` once Claude read the
-  post itself) and `label_source` (e.g. `llm:claude-opus-5-5`, or `heuristic`).
+  `fast-llm:gpt-6-luna+vec:text-embedding-3-large`, or `llm:gpt-6-luna` once the model read the post
+  itself) and `label_source` (e.g. `llm:gpt-6.2-sol`, or `heuristic`).
 
 ### Ranking: each participant's "model" (`backend/app/ranking.py`)
 A transparent weighted **sum** of five components (all 0–1). Outside the study the weights can be

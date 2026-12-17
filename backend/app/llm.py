@@ -1,6 +1,6 @@
-"""AI post understanding (Claude; OpenAI or Groq chat models without a Claude key), with keyword heuristics
-as a fallback. Labelling uses LABEL_MODEL (the whole pool at once in a Message Batch: labelling.py),
-version A uses PROMPT_MODEL.
+"""AI post understanding (OpenAI or Claude; Groq's free plan without either), with keyword heuristics as a
+fallback. Labelling uses LABEL_MODEL (the whole pool at once in a batch: labelling.py), version A uses
+PROMPT_MODEL.
 
 1. label_posts(): once per post, shared by every participant (cached in
    post_labels). Looks at image + caption and returns the content kind
@@ -103,7 +103,7 @@ def _send(kwargs: dict) -> dict | None:
 
 def ai_name() -> str:
     """Which model reads descriptions and posts in version A, for the logs (relevance_source)."""
-    return config.PROMPT_MODEL if config.LLM_PROVIDER == "anthropic" else config.CHAT_MODEL
+    return config.PROMPT_MODEL
 
 
 # --------------------------------------------------------------------------
@@ -252,13 +252,15 @@ def _chat_labels(posts: list[dict]) -> dict[str, tuple[dict, str]]:
     return out
 
 
-def label_request(p: dict) -> dict:
-    """Claude labels one post from its picture (always sent when there is one; a carousel's first picture,
-    which is the one stored) and its caption. Used directly and in the Message Batch (labelling.py)."""
+def _label_content(p: dict, openai: bool) -> list:
+    """One post: its picture (always sent when there is one; a carousel's first picture, which is the one
+    stored) and its caption, then the instructions."""
     content = [{"type": "text", "text": f"--- Post id: {p['shortcode']} (by @{p['username']})\n"
                                         f"Caption: {(p['caption'] or '(no caption)')[:2000]}"}]
     blk = _img_block(config.MEDIA_DIR / p["image_file"], config.LABEL_IMAGE_PX) if p.get("image_file") else None
-    if blk:
+    if blk and openai:
+        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + blk["source"]["data"]}})
+    elif blk:
         content.append(blk)
     else:
         content.append({"type": "text", "text": "(The picture could not be loaded; label from the caption"
@@ -266,7 +268,15 @@ def label_request(p: dict) -> dict:
     content.append({"type": "text", "text": LABEL_INSTRUCTIONS.replace("For every post above (identified by its id) return:",
                                                                        "For the post above return:").replace(
         "\nReturn one entry per post id.", "\nid: the post id.")})
-    return _params(content, LABEL_ONE_SCHEMA, 6000, config.LABEL_MODEL, config.LABEL_EFFORT)
+    return content
+
+
+def label_request(p: dict) -> dict:
+    """The labelling request for one post, for LABEL_MODEL: a chat-completions body (OpenAI) or Messages
+    params (Claude). Used directly and in the batch (labelling.py)."""
+    if config.LLM_PROVIDER == "openai":
+        return chat.body(_label_content(p, True), LABEL_ONE_SCHEMA, 2000, config.LABEL_MODEL, config.LABEL_EFFORT, "high")
+    return _params(_label_content(p, False), LABEL_ONE_SCHEMA, 6000, config.LABEL_MODEL, config.LABEL_EFFORT)
 
 
 def clean_label(x: dict) -> dict:
@@ -296,20 +306,24 @@ def label_posts(shortcodes: list[str]):
     marks = ",".join("?" * len(shortcodes))
     posts = q(f"SELECT * FROM posts WHERE shortcode IN ({marks})", shortcodes)
     results: dict[str, tuple[dict, str]] = {}
-    if config.USE_CHAT_API:
+    if config.LLM_PROVIDER == "groq" and config.LLM_ENABLED:  # free plan: captions in batches, few pictures
         results = _chat_labels(posts)
     elif config.LLM_ENABLED and len(posts) > config.LABEL_LIVE_MAX:
-        # a whole new creator, or a first fetch: keywords for now, the Message Batch (labelling.py) at half price later
+        # a whole new creator, or a first fetch: keywords for now, the batch (labelling.py) at half price later
         log.info("%d posts to label: keywords for now; label them with POST /api/admin/label", len(posts))
-    elif config.LLM_ENABLED:  # Claude: a few new posts, one per request, with the picture
+    elif config.LLM_ENABLED:  # OpenAI or Claude: a few new posts, one per request, with the picture
         for p in posts:
-            data = _send(label_request(p))
+            if config.LLM_PROVIDER == "openai":
+                data = chat.call(_label_content(p, True), LABEL_ONE_SCHEMA, 2000, vision=True,
+                                 model=config.LABEL_MODEL, effort=config.LABEL_EFFORT, detail="high")
+            else:
+                data = _send(label_request(p))
             if data:
                 results[p["shortcode"]] = (clean_label(data), "llm")
     for p in posts:
         if p["shortcode"] not in results:
             results[p["shortcode"]] = (heuristic_label(p), "heuristic")
-    store_labels(results, config.LABEL_MODEL if config.LLM_PROVIDER == "anthropic" else config.CHAT_MODEL)
+    store_labels(results, config.LABEL_MODEL)
 
 
 # --------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 Written with Groq's free plan in mind (December 2026: 30 requests and 8,000 tokens per minute,
 200,000 tokens per day, per model), which is also gentle on a paid OpenAI key.
-Text goes to CHAT_MODEL, images only to CHAT_VISION_MODEL.
+Text goes to CHAT_MODEL (PROMPT_MODEL), images to CHAT_VISION_MODEL; labelling names LABEL_MODEL itself.
 Calls wait for short limits; a long one (a daily limit) pauses AI scoring and keywords take over.
 """
 import json
@@ -30,38 +30,60 @@ def pause(seconds: int = 120) -> None:
     _paused[config.CHAT_MODEL] = max(_paused.get(config.CHAT_MODEL, 0), time.time() + seconds)
 
 
-def call(content, schema: dict, max_tokens: int, vision: bool = False) -> dict | None:
-    """One JSON answer, or None (then the caller uses keywords)."""
-    model = config.CHAT_VISION_MODEL if vision else config.CHAT_MODEL
+def body(content, schema: dict, max_tokens: int, model: str, effort: str | None = None,
+         detail: str = "low", json_schema: bool = True) -> dict:
+    """One chat-completions request body; the same for a direct call and for an OpenAI Batch (labelling.py)."""
     openai = config.LLM_PROVIDER == "openai"
-    body = {"model": model, "messages": [{"role": "user", "content": content}]}
+    b = {"model": model, "messages": [{"role": "user", "content": content}]}
     if openai:
-        # GPT-5-class models think before answering and count that against the limit; they only take
-        # the default temperature. Pictures are sent at low detail (a fixed, small token cost).
-        body["max_completion_tokens"] = max(max_tokens * 3, 6000)
-        if config.OPENAI_REASONING_EFFORT:
-            body["reasoning_effort"] = config.OPENAI_REASONING_EFFORT
+        # reasoning models think before answering and count that against the limit; they only take the
+        # default temperature. Pictures: "low" is a small fixed cost, "high" reads details (labelling).
+        b["max_completion_tokens"] = max(max_tokens * 3, 6000)
+        if effort or config.PROMPT_EFFORT:
+            b["reasoning_effort"] = effort or config.PROMPT_EFFORT
         if isinstance(content, list):
             for part in content:
                 if part.get("type") == "image_url":
-                    part["image_url"]["detail"] = "low"
+                    part["image_url"]["detail"] = detail
     else:
-        body |= {"max_completion_tokens": max_tokens, "temperature": 0.2}
+        b |= {"max_completion_tokens": max_tokens, "temperature": 0.2}
         if "qwen" in model:
-            body |= {"reasoning_effort": "none", "reasoning_format": "hidden"}
+            b |= {"reasoning_effort": "none", "reasoning_format": "hidden"}
         elif "gpt-oss" in model:
-            body |= {"reasoning_effort": "low", "include_reasoning": False}
-    if vision:
-        body["response_format"] = {"type": "json_object"}
+            b |= {"reasoning_effort": "low", "include_reasoning": False}
+    if json_schema and schema:
+        b["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
     else:
-        body["response_format"] = {"type": "json_schema",
-                                   "json_schema": {"name": "answer", "strict": True, "schema": schema}}
+        b["response_format"] = {"type": "json_object"}
+    return b
+
+
+def answer_of(data: dict) -> dict | None:
+    """The JSON a chat-completions response carries, or None."""
+    try:
+        choice = data["choices"][0]
+        if choice.get("finish_reason") == "length":
+            log.warning("%s answer was cut off (length)", NAME)
+            return None
+        return json.loads(choice["message"]["content"])
+    except (ValueError, KeyError, IndexError, TypeError):
+        log.warning("%s sent an unreadable answer", NAME)
+        return None
+
+
+def call(content, schema: dict, max_tokens: int, vision: bool = False, model: str | None = None,
+         effort: str | None = None, detail: str = "low") -> dict | None:
+    """One JSON answer, or None (then the caller uses keywords)."""
+    model = model or (config.CHAT_VISION_MODEL if vision else config.CHAT_MODEL)
+    # OpenAI's current models take a strict schema with pictures too; Groq's vision model only plain JSON
+    body_ = body(content, schema, max_tokens, model, effort, detail,
+                 json_schema=not vision or config.LLM_PROVIDER == "openai")
     with _lock:
         for _ in range(4):
             if not available(model):
                 return None
             try:
-                r = requests.post(URLS[config.LLM_PROVIDER], json=body, timeout=120,
+                r = requests.post(URLS[config.LLM_PROVIDER], json=body_, timeout=120,
                                   headers={"Authorization": f"Bearer {config._KEYS[config.LLM_PROVIDER]}"})
             except requests.RequestException as e:
                 log.warning("%s connection error: %s", NAME, type(e).__name__)
@@ -83,8 +105,8 @@ def call(content, schema: dict, max_tokens: int, vision: bool = False) -> dict |
                 _paused[model] = time.time() + (600 if r.status_code in (401, 403, 404) else 60)
                 return None
             try:
-                return json.loads(r.json()["choices"][0]["message"]["content"])
-            except (ValueError, KeyError, IndexError, TypeError):
+                return answer_of(r.json())
+            except ValueError:
                 log.warning("%s sent an unreadable answer", NAME)
                 return None
         _paused[model] = time.time() + 60
