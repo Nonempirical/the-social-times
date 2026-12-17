@@ -30,6 +30,7 @@ def pause(seconds: int = 120) -> None:
     _paused[config.CHAT_MODEL] = max(_paused.get(config.CHAT_MODEL, 0), time.time() + seconds)
 
 
+"comment"
 def call(content, schema: dict, max_tokens: int, vision: bool = False) -> dict | None:
     """One JSON answer, or None (then the caller uses keywords)."""
     model = config.CHAT_VISION_MODEL if vision else config.CHAT_MODEL
