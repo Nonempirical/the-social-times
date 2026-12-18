@@ -273,6 +273,8 @@ const TEXTS = {
   "That doesn't look like an Instagram username.": ['Det ser inte ut som ett Instagramnamn.', 'Das sieht nicht nach einem Instagram-Namen aus.'],
   '@{x} is already in this magazine.': ['@{x} finns redan i tidningen.', '@{x} ist schon in diesem Magazin.'],
   'Still loading posts from {x}.': ['Hämtar fortfarande inlägg från {x}.', 'Beiträge von {x} werden noch geladen.'],
+  'Add at least one creator before printing.': ['Lägg till minst en person innan du skriver ut.', 'Füge mindestens eine Person hinzu, bevor du druckst.'],
+  'There is nothing to print yet: no post fits this magazine.': ['Det finns inget att skriva ut än: inget inlägg passar tidningen.', 'Es gibt noch nichts zu drucken: Kein Beitrag passt zu diesem Magazin.'],
   'This profile is private. Only public profiles can be included.': ['Profilen är privat. Bara offentliga profiler kan tas med.', 'Dieses Profil ist privat. Nur öffentliche Profile können aufgenommen werden.'],
   'Loading the accounts you follow is not switched on.': ['Hämtning av kontona du följer är inte påslagen.', 'Das Laden der Konten, denen du folgst, ist nicht eingeschaltet.'],
   "We couldn't load the accounts you follow right now. Please try again later.": ['Vi kunde inte hämta kontona du följer just nu. Försök igen senare.', 'Wir konnten die Konten, denen du folgst, gerade nicht laden. Bitte versuche es später erneut.'],

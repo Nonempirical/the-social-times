@@ -78,8 +78,8 @@ def rank_magazine(mag: dict, now: datetime | None = None) -> dict:
     days = INTERVAL_DAYS.get(mag["interval"], 7)
     subs = q("SELECT * FROM subscriptions WHERE magazine_id=?", (mag["id"],))
     if not subs:
-        return {"window_days": days, "window_start": (now - timedelta(days=days)).isoformat(), "posts": [],
-                "selected": [], "prefs": prefs}
+        return {"window_days": days, "window_start": (now - timedelta(days=days)).isoformat(timespec="seconds"),
+                "window_end": now.isoformat(timespec="seconds"), "posts": [], "selected": [], "prefs": prefs}
     sub_by_user = {s["username"]: s for s in subs}
     priority = creator_priority(subs)
     marks = ",".join("?" * len(subs))

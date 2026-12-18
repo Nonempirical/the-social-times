@@ -571,7 +571,12 @@ def page_pdf(mag_id: int, body: PageIn, u=Depends(current_user)):
 
 @app.post("/api/magazines/{mag_id}/issues")
 def create_issue(mag_id: int, u=Depends(current_user)):
-    _check_printable(own_magazine(mag_id, u))
+    m = own_magazine(mag_id, u)
+    if not q1("SELECT 1 FROM subscriptions WHERE magazine_id=?", (mag_id,)):
+        raise HTTPException(409, "Add at least one creator before printing.")
+    _check_printable(m)
+    if not rank_magazine(m)["selected"]:  # e.g. every creator private, or nothing fits the choices
+        raise HTTPException(409, "There is nothing to print yet: no post fits this magazine.")
     return issues.generate_issue(mag_id, trigger="manual")
 
 
