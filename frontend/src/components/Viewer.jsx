@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, getCode } from '../api.js'
 import { t, tServer } from '../i18n.js'
+import { useConfirm } from './Confirm.jsx'
 
 // A4 in CSS pixels (96 per inch), upright or on its side
 export const pageSize = (doc) => (doc?.landscape ? [1122.5, 793.7] : [793.7, 1122.5])
@@ -28,7 +29,8 @@ async function download(url, title, body) {
 // "Fit page" is measured in CSS pixels, so browser zoom alone would shrink the page back to the same size
 // while the bars grow. Zoom gestures and keys inside the viewer therefore zoom the page instead.
 // doc = { html, pages }; pdf = { url, body? }
-export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose }) {
+// extra: more buttons for the bar; message: a short confirmation under it
+export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose, extra, message }) {
   const dialog = useRef(null)
   const stage = useRef(null)
   const touch = useRef(null)
@@ -177,10 +179,12 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
           </button>
           <button className="btn icon" onClick={() => zoomBy(1.25)} disabled={!doc || zoom >= MAX_ZOOM} aria-label={t('Zoom in')} title={t('Zoom in')}>+</button>
         </div>
+        {extra}
         <button className="btn accent" onClick={save} disabled={busy || !doc}>{busy ? t('Downloading…') : t('Download PDF')}</button>
         <button className="btn icon viewer-close" onClick={close} aria-label={t('Close')} title={t('Close')}>✕</button>
       </div>
       {(err || error) && <p className="error" role="alert">{err || error}</p>}
+      {message && !err && !error && <p className="ok viewer-message" role="status">{message}</p>}
       <div className="viewer-stage" ref={stage}
         onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }}
         onTouchEnd={swipe}>
@@ -201,13 +205,46 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
   )
 }
 
-// A magazine that has already been printed.
+// A magazine that has already been printed. With a confirmed mailing list it can be emailed from here.
 export function IssueViewer({ issue, onClose }) {
   const [doc, setDoc] = useState(null)
   const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
+  const [message, setMessage] = useState('')
+  const [mailed, setMailed] = useState(issue.mailed || 0)
+  const [confirm, dialog] = useConfirm()
   useEffect(() => {
     api(`/issues/${issue.id}/page`).then(setDoc).catch((e) => setError(e.message))
   }, [issue.id])
-  return <Viewer title={`${issue.magazine_title} ${t('No. {n}', { n: issue.number })}`} doc={doc} error={error}
-    pdf={{ url: issue.pdf_url }} onClose={onClose} />
+
+  const mail = async () => {
+    const again = mailed > 0
+    if (again && !await confirm({
+      title: t('Send this issue again?'),
+      text: mailed >= issue.mail_active ? t('Everyone on the list already has it. They would get it once more.')
+        : t('{n} of {m} people on the list already have it. They would get it once more.', { n: mailed, m: issue.mail_active }),
+      action: t('Send again'), tone: 'accent',
+    })) return
+    setSending(true)
+    setError('')
+    setMessage('')
+    try {
+      const r = await api(`/issues/${issue.id}/mail`, { method: 'POST', body: { again } })
+      setMailed((n) => Math.max(n, r.sent))
+      setMessage(r.failed ? t('Sent to {n}, failed for {f}. Try again later.', { n: r.sent, f: r.failed })
+        : r.sent === 0 ? t('Everyone on the list already has this issue.')
+        : r.sent === 1 ? t('Sent to 1 person.') : t('Sent to {n} people.', { n: r.sent }))
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const name = `${issue.magazine_title} ${t('No. {n}', { n: issue.number })}`
+  return <Viewer title={name} doc={doc} error={error} message={message} pdf={{ url: issue.pdf_url }} onClose={onClose}
+    extra={issue.mail_active > 0 && <>
+      <button className="btn" onClick={mail} disabled={sending || !doc}>{sending ? t('Sending…') : t('Email to my list')}</button>
+      {dialog}
+    </>} />
 }

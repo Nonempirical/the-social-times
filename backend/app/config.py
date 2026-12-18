@@ -147,6 +147,21 @@ def _secret() -> bytes:
 
 SECRET_KEY = _secret()
 
+# --- Email: mailing lists per magazine (mailer.py) --------------------------
+# empty = off (hidden in the app); log = written to DATA_DIR/outbox as .eml files; smtp; resend (HTTPS API)
+MAIL_MODE = os.getenv("MAIL_MODE", "").strip().lower()
+MAIL_FROM = os.getenv("MAIL_FROM", "The Social Times <magazine@localhost>").strip()
+PUBLIC_URL = os.getenv("PUBLIC_URL", "").strip().rstrip("/")  # the site's address, for links in emails
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(_float("SMTP_PORT", 587))
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
+SMTP_SSL = _bool("SMTP_SSL", False)  # false: STARTTLS on SMTP_PORT; true: TLS from the start (port 465)
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+MAIL_MAX_RECIPIENTS = int(_float("MAIL_MAX_RECIPIENTS", 10))  # per magazine
+MAIL_MAX_ATTACH_MB = _float("MAIL_MAX_ATTACH_MB", 10)  # bigger PDFs are sent as a download link
+OUTBOX_DIR = DATA_DIR / "outbox"
+
 # Test accounts start empty at every login and can be cleared from Settings, so testers can run
 # the study flow several times in a row. Empty = no test accounts.
 TEST_CODES = {c.strip().upper() for c in os.getenv("TEST_CODES", ",".join(f"TEST{i}" for i in range(1, 11))).split(",") if c.strip()}

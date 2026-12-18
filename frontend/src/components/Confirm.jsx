@@ -14,7 +14,7 @@ export function useConfirm() {
   return [confirm, ask && <ConfirmDialog {...ask} onDone={done} />]
 }
 
-function ConfirmDialog({ title, text, action, onDone }) {
+function ConfirmDialog({ title, text, action, tone, onDone }) {
   const ref = useRef(null)
   useEffect(() => {
     const d = ref.current
@@ -24,13 +24,15 @@ function ConfirmDialog({ title, text, action, onDone }) {
   }, [])
   return (
     <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text"
-      onCancel={(e) => { e.preventDefault(); onDone(false) }}
+      // stopPropagation: a dialog opened from another dialog (the viewer) must not close that one too
+      onCancel={(e) => { e.preventDefault(); e.stopPropagation(); onDone(false) }}
+      onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => { if (e.target === ref.current) onDone(false) }}>
       <h2 id="confirm-title">{title}</h2>
       {text && <p id="confirm-text" className="muted">{text}</p>}
       <div className="actions">
         <button className="btn cancel" onClick={() => onDone(false)}>{t('Cancel')}</button>
-        <button className="btn danger-fill" onClick={() => onDone(true)}>{action || t('Delete')}</button>
+        <button className={`btn ${tone === 'accent' ? 'accent' : 'danger-fill'}`} onClick={() => onDone(true)}>{action || t('Delete')}</button>
       </div>
     </dialog>
   )

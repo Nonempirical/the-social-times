@@ -401,3 +401,15 @@ dd { margin: 0; }
 @media (max-width: 600px) { .archive-filters { grid-template-columns: 1fr; } .shelf-row { grid-template-columns: repeat(auto-fill, 2.5rem); } .spine { width: 2.5rem; } }
 @media (hover: none) { .spine-card { display: none; } }
 @media (prefers-reduced-motion: reduce) { .spine, .spine-card { transition: none; } .spine:hover, .spine:focus-visible { transform: none; } }
+
+/* mailing list (editor) */
+.mailing { display: grid; gap: 1rem; }
+.mail-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem; }
+.mail-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.mail-row { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--rule); }
+.mail-who { flex: 1; min-width: 0; }
+.mail-email { overflow-wrap: anywhere; }
+.mail-status { font-family: var(--mono); color: var(--muted); }
+.mail-status.active { color: var(--ok); }
+.mailing .error, .mailing .ok { margin: 0; }
+.viewer-message { padding: 0.5rem 1rem; margin: 0; }

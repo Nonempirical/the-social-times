@@ -4,7 +4,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config, links, llm, pdf
+from . import config, links, llm, mailer, pdf
 from .db import ex, now_iso, parse_dt, q, q1, tx
 from .ranking import INTERVAL_DAYS, rank_magazine
 from .topics import norm_topics
@@ -77,7 +77,17 @@ def generate_issue(mag_id: int, trigger: str = "manual") -> dict:
        " WHERE id=?",
        (now_iso(), result["window_start"], result["window_end"], pdf_path.relative_to(config.ISSUE_DIR).as_posix(),
         thumb_path.relative_to(config.ISSUE_DIR).as_posix(), len(selected), json.dumps(details), issue_id))
+    mail_new_issue(mag_id, issue_id)
     return issue_public(q1("SELECT * FROM issues WHERE id=?", (issue_id,)), mag)
+
+
+def mail_new_issue(mag_id: int, issue_id: int) -> bool:
+    """A newly printed issue goes to the magazine's mailing list when it is set to do so (in the background)."""
+    mag = q1("SELECT auto_mail FROM magazines WHERE id=?", (mag_id,))
+    if not (mag and mag["auto_mail"] and mailer.enabled()):
+        return False
+    mailer.send_issue_later(issue_id)
+    return True
 
 
 def issue_public(i: dict, mag: dict | None = None) -> dict:
@@ -88,6 +98,10 @@ def issue_public(i: dict, mag: dict | None = None) -> dict:
         "n_posts": i["n_posts"], "trigger": i["trigger"],
         # signed, so a plain <img>/<a href> works without the participant code in the URL
         "pdf_url": links.sign(f"/api/issues/{i['id']}/pdf"), "thumb_url": links.sign(f"/api/issues/{i['id']}/thumb"),
+        # confirmed addresses on the magazine's mailing list, and how many of them already have this issue
+        "mail_active": mailer.counts(i["magazine_id"])["active"] if mailer.enabled() else 0,
+        "mailed": q1("SELECT COUNT(DISTINCT recipient_id) n FROM issue_mails WHERE issue_id=? AND error IS NULL",
+                     (i["id"],))["n"] if mailer.enabled() else 0,
     }
 
 

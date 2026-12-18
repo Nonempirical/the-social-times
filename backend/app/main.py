@@ -1,4 +1,5 @@
 import hmac
+import html
 import json
 import logging
 import re
@@ -11,11 +12,11 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, embed, issues, labelling, links, llm, pdf, scraper, study
+from . import config, embed, issues, labelling, links, llm, mailer, pdf, scraper, study
 from .db import ex, init_db, jload, now_iso, q, q1, tx
 from .ranking import merged_prefs, rank_magazine, slots_for
 from .worker import BACKUP_DIR, make_backup, worker
@@ -36,6 +37,14 @@ def check_config():
         raise RuntimeError("With real Instagram data, set PARTICIPANT_CODES or STUDY_CODES (or ALLOW_OPEN_LOGIN=true for a private test).")
     if config.SCRAPER_MODE == "apify" and not config.APIFY_TOKEN:
         raise RuntimeError("SCRAPER_MODE=apify needs APIFY_TOKEN")
+    if config.MAIL_MODE not in ("", "log", "smtp", "resend"):
+        raise RuntimeError(f"MAIL_MODE must be empty, log, smtp or resend (got {config.MAIL_MODE!r})")
+    if config.MAIL_MODE in ("smtp", "resend") and not (config.PUBLIC_URL and "@localhost" not in config.MAIL_FROM):
+        raise RuntimeError(f"MAIL_MODE={config.MAIL_MODE} needs PUBLIC_URL and MAIL_FROM")
+    if config.MAIL_MODE == "smtp" and not config.SMTP_HOST:
+        raise RuntimeError("MAIL_MODE=smtp needs SMTP_HOST (and usually SMTP_USER and SMTP_PASSWORD)")
+    if config.MAIL_MODE == "resend" and not config.RESEND_API_KEY:
+        raise RuntimeError("MAIL_MODE=resend needs RESEND_API_KEY")
 
 
 @asynccontextmanager
@@ -199,6 +208,8 @@ def magazine_public(m: dict, full: bool = False) -> dict:
         "last_published": last["created_at"] if last else None,
         "next_issue_at": issues.next_issue_at(m).isoformat(timespec="seconds"),
         "slots": slots_for(m["page_limit"]),
+        "auto_mail": bool(m.get("auto_mail")),
+        "mail": mailer.counts(m["id"]) if mailer.enabled() else None,
     }
     if full:
         out["prefs"] = merged_prefs(m["prefs"])
@@ -246,6 +257,7 @@ class MagazineIn(BaseModel):
     page_limit: int | None = Field(default=None, ge=1, le=6)
     orientation: str | None = Field(default=None, pattern="^(portrait|landscape)$")
     prefs: dict | None = None
+    auto_mail: bool | None = None
 
 
 @app.post("/api/magazines")
@@ -271,6 +283,8 @@ def update_magazine(mag_id: int, body: MagazineIn, u=Depends(current_user)):
     ex("UPDATE magazines SET title=?, interval=?, page_limit=?, orientation=?, prefs=?, updated_at=? WHERE id=?",
        (title, body.interval or m["interval"], body.page_limit or m["page_limit"],
         body.orientation or m.get("orientation") or "portrait", json.dumps(prefs), now_iso(), mag_id))
+    if body.auto_mail is not None:
+        ex("UPDATE magazines SET auto_mail=? WHERE id=?", (int(body.auto_mail), mag_id))
     return magazine_public(own_magazine(mag_id, u), full=True)
 
 
@@ -619,8 +633,7 @@ def _issue_file(issue_id: int, x_participant: str, field: str, request: Request 
 def issue_pdf(issue_id: int, request: Request, x_participant: str = Header(default="")):
     i, path = _issue_file(issue_id, x_participant, "pdf_file", request)
     mag = q1("SELECT title FROM magazines WHERE id=?", (i["magazine_id"],))
-    name = re.sub(r"[^A-Za-z0-9]+", "_", mag["title"]).strip("_") + f"_No{i['number']}.pdf"
-    return FileResponse(path, media_type="application/pdf", filename=name)
+    return FileResponse(path, media_type="application/pdf", filename=mailer.pdf_filename(mag["title"], i["number"]))
 
 
 @app.get("/api/issues/{issue_id}/page")
@@ -641,6 +654,145 @@ def issue_thumb(issue_id: int, request: Request, x_participant: str = Header(def
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
+# -------------------------------------------------------- mailing list ----
+def _mail_on():
+    if not mailer.enabled():
+        raise HTTPException(404, "Email is not switched on.")
+
+
+def _own_recipient(mag_id: int, rid: int, u: dict) -> dict:
+    own_magazine(mag_id, u)
+    r = q1("SELECT * FROM mail_recipients WHERE id=? AND magazine_id=?", (rid, mag_id))
+    if not r:
+        raise HTTPException(404, "Address not found")
+    return r
+
+
+@app.get("/api/magazines/{mag_id}/recipients")
+def list_recipients(mag_id: int, u=Depends(current_user)):
+    _mail_on()
+    own_magazine(mag_id, u)
+    return [mailer.recipient_public(r) for r in q("SELECT * FROM mail_recipients WHERE magazine_id=? ORDER BY id", (mag_id,))]
+
+
+class RecipientIn(BaseModel):
+    email: str = Field(max_length=254)
+
+
+@app.post("/api/magazines/{mag_id}/recipients")
+def add_recipient(mag_id: int, body: RecipientIn, u=Depends(current_user)):
+    """Add an address and send it the invitation; it receives issues only after confirming."""
+    _mail_on()
+    own_magazine(mag_id, u)
+    email = body.email.strip().lower()
+    if not mailer.valid_email(email):
+        raise HTTPException(422, "That doesn't look like an email address.")
+    r = q1("SELECT * FROM mail_recipients WHERE magazine_id=? AND email=?", (mag_id, email))
+    if r and r["status"] != "unsubscribed":
+        raise HTTPException(409, "This address is already on the list.")
+    if not r:
+        n = q1("SELECT COUNT(*) n FROM mail_recipients WHERE magazine_id=?", (mag_id,))["n"]
+        if n >= config.MAIL_MAX_RECIPIENTS:
+            raise HTTPException(409, f"A mailing list can have at most {config.MAIL_MAX_RECIPIENTS} addresses.")
+        rid = ex("INSERT INTO mail_recipients(magazine_id, email, token, created_at) VALUES (?,?,?,?)",
+                 (mag_id, email, mailer.new_token(), now_iso()))
+    else:  # unsubscribed before and added again: ask again, with a fresh link
+        rid = r["id"]
+        if not mailer.can_invite(r):
+            raise HTTPException(429, "An invitation was sent less than a day ago. Please try again tomorrow.")
+        ex("UPDATE mail_recipients SET status='pending', token=?, confirmed_at=NULL WHERE id=?", (mailer.new_token(), rid))
+    r = q1("SELECT * FROM mail_recipients WHERE id=?", (rid,))
+    try:
+        mailer.invite(r)
+    except Exception as e:
+        logging.getLogger("api").warning("invitation to recipient %s failed: %s", rid, e)
+        raise HTTPException(502, "The invitation could not be sent. Please try again later.")
+    return mailer.recipient_public(q1("SELECT * FROM mail_recipients WHERE id=?", (rid,)))
+
+
+@app.post("/api/magazines/{mag_id}/recipients/{rid}/invite")
+def reinvite_recipient(mag_id: int, rid: int, u=Depends(current_user)):
+    _mail_on()
+    r = _own_recipient(mag_id, rid, u)
+    if r["status"] != "pending":
+        raise HTTPException(409, "This address has already answered.")
+    if not mailer.can_invite(r):
+        raise HTTPException(429, "An invitation was sent less than a day ago. Please try again tomorrow.")
+    try:
+        mailer.invite(r)
+    except Exception as e:
+        logging.getLogger("api").warning("invitation to recipient %s failed: %s", rid, e)
+        raise HTTPException(502, "The invitation could not be sent. Please try again later.")
+    return mailer.recipient_public(q1("SELECT * FROM mail_recipients WHERE id=?", (rid,)))
+
+
+@app.delete("/api/magazines/{mag_id}/recipients/{rid}")
+def remove_recipient(mag_id: int, rid: int, u=Depends(current_user)):
+    _own_recipient(mag_id, rid, u)
+    ex("DELETE FROM mail_recipients WHERE id=?", (rid,))
+    return {"ok": True}
+
+
+class MailIssueIn(BaseModel):
+    again: bool = False
+
+
+@app.post("/api/issues/{issue_id}/mail")
+def mail_issue(issue_id: int, body: MailIssueIn, u=Depends(current_user)):
+    """Email an issue to the magazine's confirmed addresses (again=True: also to those who already had it)."""
+    _mail_on()
+    i = q1("SELECT i.* FROM issues i JOIN magazines m ON m.id=i.magazine_id WHERE i.id=? AND m.user_id=?"
+           " AND i.pdf_file IS NOT NULL", (issue_id, u["id"]))
+    if not i:
+        raise HTTPException(404, "Issue not found")
+    if not mailer.counts(i["magazine_id"])["active"]:
+        raise HTTPException(409, "No one on the mailing list has confirmed yet.")
+    return mailer.send_issue(issue_id, only_new=not body.again)
+
+
+def _mail_page(kind: str, token: str, done: bool) -> HTMLResponse:
+    r, mag, lang = mailer.by_token(token)
+    if not r:
+        return HTMLResponse(mailer.page(lang, "The Social Times", f"<h1>{mailer.tr(lang, 'This link is no longer valid.')}</h1>"), 404)
+    title = mag["title"]
+    if done:
+        msg = ("Done. You will receive the next issues of “{title}”." if kind == "confirm"
+               else "Done. You won't receive “{title}” any more.")
+        return HTMLResponse(mailer.page(lang, title, f"<h1>{html.escape(mailer.tr(lang, msg, title=title))}</h1>"))
+    ask = "Receive “{title}” by email?" if kind == "confirm" else "Stop receiving “{title}”?"
+    button = "Confirm" if kind == "confirm" else "Yes, stop sending it"
+    # a button, not the link itself: mail scanners open links on their own
+    return HTMLResponse(mailer.page(lang, title, f"<h1>{html.escape(mailer.tr(lang, ask, title=title))}</h1>"
+                                    f'<form method="post"><button>{html.escape(mailer.tr(lang, button))}</button></form>'))
+
+
+@app.get("/api/mail/confirm/{token}", include_in_schema=False)
+def mail_confirm_page(token: str):
+    return _mail_page("confirm", token, False)
+
+
+@app.post("/api/mail/confirm/{token}", include_in_schema=False)
+def mail_confirm(token: str):
+    r, _, _ = mailer.by_token(token)
+    if r and r["status"] != "unsubscribed":
+        mailer.confirm(r)
+    return _mail_page("confirm", token, bool(r))
+
+
+@app.get("/api/mail/unsubscribe/{token}", include_in_schema=False)
+def mail_unsubscribe_page(token: str):
+    return _mail_page("unsubscribe", token, False)
+
+
+@app.post("/api/mail/unsubscribe/{token}", include_in_schema=False)
+def mail_unsubscribe(token: str):
+    """Also the one-click unsubscribe of mail programs (List-Unsubscribe-Post)."""
+    r, _, _ = mailer.by_token(token)
+    if r:
+        mailer.unsubscribe(r)
+    return _mail_page("unsubscribe", token, bool(r))
+
+
 # ------------------------------------------------------------- status ----
 @app.get("/api/status")
 def status():
@@ -648,7 +800,8 @@ def status():
     return {"scraper_mode": config.SCRAPER_MODE, "llm_enabled": config.LLM_ENABLED, "llm_provider": config.LLM_PROVIDER,
             "llm_model": llm.ai_name(), "label_model": config.LABEL_MODEL,
             "embeddings": f"{config.EMBED_PROVIDER}:{config.EMBED_MODEL}" if embed.enabled() else None,
-            "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status()}
+            "instagram_session": bool(config.IG_SESSION_USER), "following_lookup": config.FOLLOWING_LOOKUP, "worker": worker.status(),
+            "mail": config.MAIL_MODE if mailer.enabled() else None}
 
 
 def admin(x_admin_key: str = Header(default=""), key: str = ""):

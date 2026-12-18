@@ -109,6 +109,24 @@ CREATE TABLE IF NOT EXISTS issues (
     trigger TEXT,
     details TEXT
 );
+CREATE TABLE IF NOT EXISTS mail_recipients (  -- a magazine's mailing list (mailer.py)
+    id INTEGER PRIMARY KEY,
+    magazine_id INTEGER NOT NULL REFERENCES magazines(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    status TEXT DEFAULT 'pending',  -- pending (invited), active (confirmed), unsubscribed
+    token TEXT UNIQUE NOT NULL,     -- in the confirm and unsubscribe links
+    created_at TEXT,
+    invited_at TEXT,
+    confirmed_at TEXT,
+    UNIQUE(magazine_id, email)
+);
+CREATE TABLE IF NOT EXISTS issue_mails (  -- who got which issue, so an issue is not sent twice
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    recipient_id INTEGER NOT NULL REFERENCES mail_recipients(id) ON DELETE CASCADE,
+    sent_at TEXT,
+    error TEXT  -- NULL = delivered to the mail service
+);
 CREATE TABLE IF NOT EXISTS study_log (  -- each version's settings, saved whenever the participant moves on
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -232,6 +250,11 @@ def init_db():
         if "label_model" not in [r[1] for r in c.execute("PRAGMA table_info(post_labels)")]:
             c.execute("ALTER TABLE post_labels ADD COLUMN label_model TEXT")
         c.execute("PRAGMA user_version=7")
+    if c.execute("PRAGMA user_version").fetchone()[0] < 8:
+        # mailing lists: a magazine can email each new issue to people who confirmed (mailer.py)
+        if "auto_mail" not in [r[1] for r in c.execute("PRAGMA table_info(magazines)")]:
+            c.execute("ALTER TABLE magazines ADD COLUMN auto_mail INTEGER DEFAULT 0")
+        c.execute("PRAGMA user_version=8")
 
 
 def backup(dest) -> None:

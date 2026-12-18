@@ -4,6 +4,7 @@ import { api, fmtDate } from '../api.js'
 import Avatar from '../components/Avatar.jsx'
 import Back from '../components/Back.jsx'
 import CreatorInput from '../components/CreatorInput.jsx'
+import MailingList from '../components/MailingList.jsx'
 import PagePreview from '../components/PagePreview.jsx'
 import { IssueViewer } from '../components/Viewer.jsx'
 import Select from '../components/Select.jsx'
@@ -461,6 +462,7 @@ export default function MagazineEdit() {
               <p className="hint">{t('0 = ignore, 2 = very important.')}</p>
             </details>}
           </section>}
+          {mag.mail && <MailingList mag={mag} onMag={setMag} />}
         </div>
 
         <aside className="side" id="print">

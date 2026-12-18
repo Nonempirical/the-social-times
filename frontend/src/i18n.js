@@ -86,6 +86,30 @@ const TEXTS = {
   'No issue matches.': ['Inget nummer matchar.', 'Keine Ausgabe passt.'],
   'Clear the filters': ['Rensa filtren', 'Filter zurücksetzen'],
   'Go to your magazines': ['Gå till dina tidningar', 'Zu deinen Magazinen'],
+  // mailing list
+  'Mailing list': ['Utskickslista', 'Verteiler'],
+  'Send this magazine as a PDF to family and friends. Each person confirms by email before they receive anything, and can unsubscribe at any time.': ['Skicka tidningen som PDF till familj och vänner. Varje person bekräftar via mejl innan de får något, och kan avsluta när som helst.', 'Schicke dieses Magazin als PDF an Familie und Freunde. Jede Person bestätigt per E-Mail, bevor sie etwas bekommt, und kann sich jederzeit abmelden.'],
+  'Email address': ['E-postadress', 'E-Mail-Adresse'],
+  'name@example.com': ['namn@exempel.se', 'name@beispiel.de'],
+  Invite: ['Bjud in', 'Einladen'],
+  'Sending…': ['Skickar…', 'Wird gesendet…'],
+  'Invitation sent to {x}.': ['Inbjudan skickad till {x}.', 'Einladung an {x} gesendet.'],
+  'Waiting for confirmation': ['Väntar på bekräftelse', 'Wartet auf Bestätigung'],
+  'Receives issues': ['Får nummer', 'Bekommt Ausgaben'],
+  Unsubscribed: ['Har avslutat', 'Abgemeldet'],
+  'Send the invitation again': ['Skicka inbjudan igen', 'Einladung erneut senden'],
+  'Remove {x} from the mailing list': ['Ta bort {x} från utskickslistan', '{x} aus dem Verteiler entfernen'],
+  'Email each new issue to the list automatically': ['Mejla varje nytt nummer till listan automatiskt', 'Jede neue Ausgabe automatisch an den Verteiler schicken'],
+  'Nothing is sent until someone has confirmed.': ['Inget skickas förrän någon har bekräftat.', 'Es wird nichts gesendet, bis jemand bestätigt hat.'],
+  'Email to my list': ['Mejla till min lista', 'An meinen Verteiler senden'],
+  'Send this issue again?': ['Skicka numret igen?', 'Diese Ausgabe erneut senden?'],
+  '{n} of {m} people on the list already have it. They would get it once more.': ['{n} av {m} personer på listan har det redan. De skulle få det en gång till.', '{n} von {m} Personen im Verteiler haben sie schon. Sie würden sie noch einmal bekommen.'],
+  'Send again': ['Skicka igen', 'Erneut senden'],
+  'Everyone on the list already has it. They would get it once more.': ['Alla på listan har det redan. De skulle få det en gång till.', 'Alle im Verteiler haben sie schon. Sie würden sie noch einmal bekommen.'],
+  'Sent to 1 person.': ['Skickat till 1 person.', 'An 1 Person gesendet.'],
+  'Sent to {n} people.': ['Skickat till {n} personer.', 'An {n} Personen gesendet.'],
+  'Sent to {n}, failed for {f}. Try again later.': ['Skickat till {n}, misslyckades för {f}. Försök igen senare.', 'An {n} gesendet, bei {f} fehlgeschlagen. Versuche es später erneut.'],
+  'Everyone on the list already has this issue.': ['Alla på listan har redan det här numret.', 'Alle im Verteiler haben diese Ausgabe schon.'],
   // magazines
   '+ Create magazine': ['+ Skapa tidning', '+ Magazin erstellen'],
   'New magazine': ['Ny tidning', 'Neues Magazin'],
@@ -273,6 +297,14 @@ const TEXTS = {
   "That doesn't look like an Instagram username.": ['Det ser inte ut som ett Instagramnamn.', 'Das sieht nicht nach einem Instagram-Namen aus.'],
   '@{x} is already in this magazine.': ['@{x} finns redan i tidningen.', '@{x} ist schon in diesem Magazin.'],
   'Still loading posts from {x}.': ['Hämtar fortfarande inlägg från {x}.', 'Beiträge von {x} werden noch geladen.'],
+  "That doesn't look like an email address.": ['Det ser inte ut som en e-postadress.', 'Das sieht nicht nach einer E-Mail-Adresse aus.'],
+  'This address is already on the list.': ['Adressen finns redan på listan.', 'Diese Adresse ist schon im Verteiler.'],
+  'A mailing list can have at most {x} addresses.': ['En utskickslista kan ha högst {x} adresser.', 'Ein Verteiler kann höchstens {x} Adressen haben.'],
+  'An invitation was sent less than a day ago. Please try again tomorrow.': ['En inbjudan skickades för mindre än ett dygn sedan. Försök igen i morgon.', 'Vor weniger als einem Tag wurde eine Einladung gesendet. Bitte versuche es morgen erneut.'],
+  'This address has already answered.': ['Den här adressen har redan svarat.', 'Diese Adresse hat schon geantwortet.'],
+  'The invitation could not be sent. Please try again later.': ['Inbjudan kunde inte skickas. Försök igen senare.', 'Die Einladung konnte nicht gesendet werden. Bitte versuche es später erneut.'],
+  'No one on the mailing list has confirmed yet.': ['Ingen på utskickslistan har bekräftat än.', 'Im Verteiler hat noch niemand bestätigt.'],
+  'Email is not switched on.': ['E-post är inte påslagen.', 'E-Mail ist nicht eingeschaltet.'],
   'Add at least one creator before printing.': ['Lägg till minst en person innan du skriver ut.', 'Füge mindestens eine Person hinzu, bevor du druckst.'],
   'There is nothing to print yet: no post fits this magazine.': ['Det finns inget att skriva ut än: inget inlägg passar tidningen.', 'Es gibt noch nichts zu drucken: Kein Beitrag passt zu diesem Magazin.'],
   'This profile is private. Only public profiles can be included.': ['Profilen är privat. Bara offentliga profiler kan tas med.', 'Dieses Profil ist privat. Nur öffentliche Profile können aufgenommen werden.'],
@@ -325,7 +357,7 @@ export function t(text, values = {}) {
 }
 
 // Server messages with a name or word list inside.
-const PATTERNS = ['@{x} is already in this magazine.', 'Still loading posts from {x}.', 'mentions {x}', 'you excluded {x}', 'at most {x} posts from this creator per issue']
+const PATTERNS = ['@{x} is already in this magazine.', 'A mailing list can have at most {x} addresses.', 'Still loading posts from {x}.', 'mentions {x}', 'you excluded {x}', 'at most {x} posts from this creator per issue']
   .map((p) => [p, new RegExp(`^${p.replace(/\./g, '\\.').replace('{x}', '(.+)')}$`)])
 export function tServer(msg) {
   if (!msg || TEXTS[msg]) return t(msg || '')

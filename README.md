@@ -218,6 +218,23 @@ trimmed word by word with "…". The AI always reads the full caption. The parti
 and typography (Account settings) are used in the print. Chromium renders the PDF and a PNG
 thumbnail of page 1 for the dashboard.
 
+### Mailing lists (`backend/app/mailer.py`)
+Each magazine can have a mailing list (up to `MAIL_MAX_RECIPIENTS` addresses) of people who get its
+issues as a PDF attachment. An address added in the editor first gets an invitation and receives
+nothing until the person clicks "Yes, send it to me" and confirms on the page that opens (a button,
+because mail scanners open links by themselves). Every issue email has an unsubscribe link and the
+`List-Unsubscribe` headers that mail programs show as a button. Issues are sent automatically after
+printing when "Email each new issue to the list automatically" is ticked, or by hand with
+"Email to my list" in the viewer. `issue_mails` records who got which issue, so nothing goes out twice
+unless "Send again" is chosen. Emails are written in the participant's language. Recipients'
+addresses are not part of `/api/admin/export` (only the counts are).
+
+How mail leaves is set with `MAIL_MODE` (see `.env.example`): empty switches the feature off,
+`log` writes `.eml` files to `DATA_DIR/outbox` (open them in a mail program to check), `smtp` uses
+any SMTP login, and `resend` uses Resend's HTTPS API. Railway blocks outgoing SMTP on some plans;
+then use `resend`, or a provider's SMTP on port 2525. For good delivery, send from a domain whose
+SPF/DKIM records are set up at the provider.
+
 ## For the study
 
 * `STUDY_CODES` (default `P01`–`P24`) are the User Study II participants. They can always log in and get
@@ -256,6 +273,10 @@ thumbnail of page 1 for the dashboard.
 | `POST /api/magazines/{id}/page` | live A4 page, with the score breakdown of every candidate |
 | `POST /api/magazines/{id}/issues` | generate an issue now |
 | `GET /api/issues`, `GET /api/issues/{id}/pdf`, `…/thumb` | issue list and files (signed links) |
+| `GET /api/archive?q=` | every printed issue with its topics and creators; `q` searches captions and creators (`@name`: creators only) |
+| `GET/POST /api/magazines/{id}/recipients`, `DELETE …/{rid}`, `POST …/{rid}/invite` | mailing list (adding an address sends the invitation) |
+| `POST /api/issues/{id}/mail` `{again}` | email an issue to the confirmed addresses |
+| `GET/POST /api/mail/confirm/{token}`, `…/unsubscribe/{token}` | the pages behind the links in the emails (no login) |
 | `DELETE /api/me` | delete the participant and all their data |
 | `GET /api/status` | scraper mode, AI on/off, queue, Apify usage this month (also the health check) |
 | `GET /api/admin/export`, `GET /api/admin/backup` | study export and database copy (`X-Admin-Key`) |
