@@ -40,6 +40,23 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
   const [err, setErr] = useState('')
   const pages = doc?.pages || 1
   const [W, H] = pageSize(doc)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  // The viewer gets its own entry in the browser history, so Back (button, trackpad swipe, Alt+←,
+  // Backspace) closes the viewer instead of leaving the page underneath. The router's own state is
+  // kept in the entry, so the URL and the router stay where they are.
+  useEffect(() => {
+    if (!window.history.state?.viewer) window.history.pushState({ ...window.history.state, viewer: true }, '')
+    const onPop = () => closeRef.current()
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  // Closing from inside the viewer steps back over its history entry; the popstate above then closes it.
+  const close = () => {
+    if (window.history.state?.viewer) window.history.back()
+    else onClose()
+  }
 
   useEffect(() => {
     const d = dialog.current
@@ -140,15 +157,18 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
 
   return (
     <dialog className="viewer" ref={dialog} aria-label={title}
-      onCancel={(e) => { e.preventDefault(); onClose() }}
+      onCancel={(e) => { e.preventDefault(); close() }}
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
           e.preventDefault()
           go(e.key === 'ArrowRight' ? 1 : -1)
+        } else if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault()
+          close()
         }
       }}>
       <div className="viewer-bar">
-        <button className="back" onClick={onClose}><span aria-hidden>←</span> {t('Back')}</button>
+        <button className="back" onClick={close}><span aria-hidden>←</span> {t('Back')}</button>
         <span className="strong viewer-title">{title}</span>
         <div className="viewer-zoom" role="group" aria-label={t('Zoom')}>
           <button className="btn icon" onClick={() => zoomBy(1 / 1.25)} disabled={!doc || zoom <= 1} aria-label={t('Zoom out')} title={t('Zoom out')}>−</button>
@@ -158,7 +178,7 @@ export default function Viewer({ title, doc, pdf, startPage = 0, error, onClose 
           <button className="btn icon" onClick={() => zoomBy(1.25)} disabled={!doc || zoom >= MAX_ZOOM} aria-label={t('Zoom in')} title={t('Zoom in')}>+</button>
         </div>
         <button className="btn accent" onClick={save} disabled={busy || !doc}>{busy ? t('Downloading…') : t('Download PDF')}</button>
-        <button className="btn icon viewer-close" onClick={onClose} aria-label={t('Close')} title={t('Close')}>✕</button>
+        <button className="btn icon viewer-close" onClick={close} aria-label={t('Close')} title={t('Close')}>✕</button>
       </div>
       {(err || error) && <p className="error" role="alert">{err || error}</p>}
       <div className="viewer-stage" ref={stage}
