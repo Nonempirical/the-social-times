@@ -582,6 +582,12 @@ def list_issues(u=Depends(current_user)):
     return [issues.issue_public(i) for i in rows]
 
 
+@app.get("/api/archive")
+def archive(q: str = "", u=Depends(current_user)):
+    """Every printed issue, with the topics and creators it printed; q searches captions and creators."""
+    return issues.archive_entries(u["id"], q[:100])
+
+
 @app.delete("/api/issues/{issue_id}")
 def delete_issue(issue_id: int, u=Depends(current_user)):
     """Removes an issue from the participant's list. For the study it stays in the data (export), marked as removed."""

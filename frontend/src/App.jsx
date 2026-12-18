@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-route
 import { api, getCode, setCode } from './api.js'
 import { getLang, LANGS, setLang, t } from './i18n.js'
 import Login from './pages/Login.jsx'
+import Archive from './pages/Archive.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Magazines from './pages/Magazines.jsx'
 import MagazineEdit from './pages/MagazineEdit.jsx'
@@ -95,6 +96,7 @@ export default function App() {
             <nav className="mainnav" aria-label={t('Main menu')}>
               <NavLink to="/" end>{t('Home')}</NavLink>
               <NavLink to="/magazines">{t('Magazines')}</NavLink>
+              <NavLink to="/archive">{t('Archive')}</NavLink>
             </nav>
           )}
           <Select className="lang" aria-label={t('Language')} value={lang} onChange={changeLang} options={Object.entries(LANGS)} />
@@ -125,6 +127,7 @@ export default function App() {
             <Route path="/" element={guard(<Dashboard />)} />
             <Route path="/magazines" element={guard(<Magazines />)} />
             <Route path="/magazines/:id" element={guard(<MagazineEdit />)} />
+            <Route path="/archive" element={guard(<Archive />)} />
             <Route path="/account" element={guard(<Account />)} />
             <Route path="/about" element={<Info page="about" />} />
             <Route path="/legal" element={<Info page="legal" />} />

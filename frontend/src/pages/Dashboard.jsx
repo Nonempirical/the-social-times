@@ -50,10 +50,13 @@ export default function Dashboard() {
           : <Link className="btn accent" to={mags[0] ? `/magazines/${mags[0].id}` : '/magazines'}>{t('Set up my magazine')}</Link>}
       </section>
 
-      <h2 className="section-title">{t('Recent issues')}</h2>
+      <div className="section-title section-head">
+        <h2>{t('Recent issues')}</h2>
+        {issues?.length > 0 && <Link to="/archive" className="small">{t('Open the archive →')}</Link>}
+      </div>
       {issues && issues.length === 0 && <p className="muted">{t('Your printed issues will appear here.')}</p>}
       <div className="issue-grid">
-        {issues?.map((i) => (
+        {issues?.slice(0, 6).map((i) => (
           <div key={i.id} className="issue-wrap">
             <button className="issue" onClick={() => setReading(i)}>
               <div className="thumb">

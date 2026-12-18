@@ -7,6 +7,7 @@ from pathlib import Path
 from . import config, links, llm, pdf
 from .db import ex, now_iso, parse_dt, q, q1, tx
 from .ranking import INTERVAL_DAYS, rank_magazine
+from .topics import norm_topics
 
 _render_lock = threading.Lock()  # one Chromium at a time keeps a small server happy
 
@@ -88,6 +89,69 @@ def issue_public(i: dict, mag: dict | None = None) -> dict:
         # signed, so a plain <img>/<a href> works without the participant code in the URL
         "pdf_url": links.sign(f"/api/issues/{i['id']}/pdf"), "thumb_url": links.sign(f"/api/issues/{i['id']}/thumb"),
     }
+
+
+def _printed(i: dict) -> list[dict]:
+    try:
+        return json.loads(i["details"] or "{}").get("posts", []) or []
+    except (TypeError, ValueError):
+        return []
+
+
+def archive_entries(user_id: int, text: str = "") -> list[dict]:
+    """Every printed issue the participant has not deleted, newest first, with the topics and creators of the
+    posts it printed. With text: only issues where a printed post has it in its caption or creator name
+    ("@name": only in the creator name)."""
+    rows = q("SELECT i.* FROM issues i JOIN magazines m ON m.id=i.magazine_id WHERE m.user_id=?"
+             " AND i.pdf_file IS NOT NULL AND i.hidden_at IS NULL ORDER BY i.created_at DESC, i.id DESC", (user_id,))
+    printed = {i["id"]: [p["shortcode"] for p in _printed(i) if p.get("shortcode")] for i in rows}
+    codes = sorted({sc for scs in printed.values() for sc in scs})
+    topics, users, match = {}, {}, None
+    for k in range(0, len(codes), 500):  # SQLite caps the number of ? in one query
+        part = codes[k:k + 500]
+        marks = ",".join("?" * len(part))
+        for r in q(f"SELECT shortcode, topics FROM post_labels WHERE shortcode IN ({marks})", part):
+            try:
+                topics[r["shortcode"]] = norm_topics(json.loads(r["topics"] or "[]"))
+            except (TypeError, ValueError):
+                pass
+        for r in q(f"SELECT shortcode, username FROM posts WHERE shortcode IN ({marks})", part):
+            users[r["shortcode"]] = r["username"]
+    text = text.strip()
+    only_creators = text.startswith("@")  # "@anna" looks for the creator, not every caption with "anna"
+    text = text.lstrip("@").strip()
+    if text:
+        like = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        match = set()
+        for k in range(0, len(codes), 500):
+            part = codes[k:k + 500]
+            marks = ",".join("?" * len(part))
+            match |= {r["shortcode"] for r in q(
+                f"SELECT shortcode FROM posts WHERE shortcode IN ({marks})"
+                " AND (username LIKE ? ESCAPE '\\' OR (? = 0 AND caption LIKE ? ESCAPE '\\'))",
+                (*part, like, int(only_creators), like))}
+    mags = {}
+    out = []
+    for i in rows:
+        scs = printed[i["id"]]
+        if match is not None and not match.intersection(scs):
+            continue
+        counts = {}
+        for sc in scs:
+            for t in topics.get(sc, []):
+                counts[t] = counts.get(t, 0) + 1
+        creators = []
+        for p in _printed(i):
+            u = users.get(p.get("shortcode")) or p.get("username")
+            if u and u not in creators:
+                creators.append(u)
+        if i["magazine_id"] not in mags:
+            mags[i["magazine_id"]] = q1("SELECT * FROM magazines WHERE id=?", (i["magazine_id"],))
+        e = issue_public(i, mags[i["magazine_id"]])
+        e["tags"] = [{"key": k, "n": n} for k, n in sorted(counts.items(), key=lambda x: (-x[1], x[0]))]
+        e["creators"] = creators
+        out.append(e)
+    return out
 
 
 def due_magazines() -> list[int]:

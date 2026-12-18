@@ -35,9 +35,14 @@ const SHAPES = [
   (c) => <path fill={c} d="M50 4C54 36 64 46 96 50 64 54 54 64 50 96 46 64 36 54 4 50 36 46 46 36 50 4z" />,
 ]
 
+// A magazine's colour, shared by its mark and its spines in the archive.
+export const magColor = (id) => COLORS[(Math.abs(Number(id) || 0) * 7 + 2) % COLORS.length]
+// Text that stays readable on that colour.
+export const magInk = (id) => (['#2c4a3e'].includes(magColor(id)) ? '#f4f1eb' : '#111')
+
 export default function MagMark({ id, size = 48 }) {
   const n = Math.abs(Number(id) || 0)
-  const color = COLORS[(n * 7 + 2) % COLORS.length]
+  const color = magColor(id)
   const shape = SHAPES[(n * 3) % SHAPES.length]
   const tilt = ((n * 37) % 50) - 25
   return (
